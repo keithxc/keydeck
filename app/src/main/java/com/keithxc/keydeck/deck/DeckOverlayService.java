@@ -335,6 +335,13 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
                 return;
             }
         }
+        if (keyCode == KeyEvent.KEYCODE_HOME) {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(home);
+            return;
+        }
         if (keyCode != 0) {
             if (KeyDeckConfig.isPhysicalKeyboardMode(this)) {
                 daemonClient.hidKey(keyCode, metaState);
