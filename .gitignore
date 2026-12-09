@@ -1,0 +1,24 @@
+# Build & tool outputs (builds must target tools/build-paths.py external root)
+build/
+.build/
+.gradle/
+.idea/
+*.iml
+local.properties
+*.apk
+*.aab
+*.dex
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# OS & editor
+.DS_Store
+*.swp
+*~
+
+# Captured device media / local probe logs (never commit personal screenshots)
+*.png
+*.jpg
+*.mp4
+*.log
