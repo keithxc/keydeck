@@ -10,6 +10,7 @@ DEPLOY=0
 SERIAL=""
 SPLIT_Y="2090"
 ACTIVATE_IME=1
+SET_HOME=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -17,9 +18,10 @@ while [[ $# -gt 0 ]]; do
     --serial|-s) SERIAL="$2"; shift 2 ;;
     --split-y) SPLIT_Y="$2"; shift 2 ;;
     --keep-ime) ACTIVATE_IME=0; shift ;;
+    --set-home) SET_HOME=1; shift ;;
     --sdk) ANDROID_SDK="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: $0 [--deploy] [--serial <id>] [--split-y 2120] [--keep-ime] [--sdk <sdk-dir>]"
+      echo "Usage: $0 [--deploy] [--set-home] [--serial <id>] [--split-y 2090] [--keep-ime] [--sdk <sdk-dir>]"
       exit 0
       ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
@@ -152,4 +154,13 @@ fi
 
 echo "[Deploy] Launching KeyDeck dashboard + Starting Resting Keyboard Deck..."
 "$ADB" "${ADB_ARGS[@]}" shell "am start -n com.keithxc.keydeck/.ui.MainActivity --ez autostart true"
+
+if [[ "$SET_HOME" -eq 1 ]]; then
+  echo "[Deploy] Setting KeyDeck as default HOME launcher..."
+  "$ADB" "${ADB_ARGS[@]}" shell "
+    cmd role add-role-holder --user 0 android.app.role.HOME com.keithxc.keydeck
+    sleep 0.5
+    input keyevent 3
+  "
+fi
 echo "[Deploy] Done!"

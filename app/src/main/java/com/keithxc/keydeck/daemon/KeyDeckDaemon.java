@@ -30,11 +30,13 @@ public final class KeyDeckDaemon {
     private volatile ScheduledFuture<?> pendingReconcile;
     private volatile ServerSocket serverSocket;
     private volatile String originalImeId = "";
+    private volatile String originalHomePkg = "";
 
     private KeyDeckDaemon() throws Exception {
         this.viewport = new ViewportController();
         this.injector = new InputInjector();
         this.originalImeId = readDefaultIme();
+        this.originalHomePkg = readDefaultHome();
     }
 
     public static void main(String[] args) throws Exception {
@@ -81,7 +83,8 @@ public final class KeyDeckDaemon {
         System.out.println("KeyDeckDaemon v" + KeyDeckConfig.VERSION
             + " listening on " + KeyDeckConfig.DAEMON_HOST + ":" + KeyDeckConfig.DAEMON_PORT
             + " display=" + viewport.getDisplayWidth() + "x" + viewport.getDisplayHeight()
-            + " origIme=" + originalImeId);
+            + " origIme=" + originalImeId
+            + " origHome=" + originalHomePkg);
 
         while (running.get()) {
             try {
@@ -195,6 +198,19 @@ public final class KeyDeckDaemon {
                     }
                     return "OK ime=unchanged";
                 }
+                case "SET_HOME": {
+                    if (parts.length < 2) return "ERR missing_home";
+                    String pkg = parts[1];
+                    runShell("cmd", "role", "add-role-holder", "--user", "0", "android.app.role.HOME", pkg);
+                    return "OK home=" + pkg;
+                }
+                case "RESTORE_HOME": {
+                    if (!originalHomePkg.isEmpty() && !"com.keithxc.keydeck".equals(originalHomePkg)) {
+                        runShell("cmd", "role", "add-role-holder", "--user", "0", "android.app.role.HOME", originalHomePkg);
+                        return "OK home=" + originalHomePkg;
+                    }
+                    return "OK home=unchanged";
+                }
                 case "SHUTDOWN": {
                     running.set(false);
                     viewport.unregisterTaskListener();
@@ -221,6 +237,40 @@ public final class KeyDeckDaemon {
 
     private static final String ORIG_IME_FILE = "/data/local/tmp/keydeck_orig_ime";
     private static final String FALLBACK_IME = "com.google.android.inputmethod.latin/com.google.android.inputmethod.latin.LatinIME";
+    private static final String ORIG_HOME_FILE = "/data/local/tmp/keydeck_orig_home";
+    private static final String FALLBACK_HOME = "bitpit.launcher";
+
+    private static String readDefaultHome() {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{
+                "cmd", "role", "get-role-holders", "--user", "0", "android.app.role.HOME"
+            });
+            String current;
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String s = br.readLine();
+                p.waitFor();
+                current = s != null ? s.trim() : "";
+            }
+            if (!current.isEmpty() && !"com.keithxc.keydeck".equals(current)) {
+                try (java.io.FileWriter fw = new java.io.FileWriter(ORIG_HOME_FILE)) {
+                    fw.write(current);
+                } catch (Throwable ignored) {
+                }
+                return current;
+            }
+            java.io.File f = new java.io.File(ORIG_HOME_FILE);
+            if (f.exists()) {
+                try (BufferedReader br = new BufferedReader(new java.io.FileReader(f))) {
+                    String saved = br.readLine();
+                    if (saved != null && !saved.trim().isEmpty() && !"com.keithxc.keydeck".equals(saved.trim())) {
+                        return saved.trim();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return FALLBACK_HOME;
+    }
 
     private static String readDefaultIme() {
         try {

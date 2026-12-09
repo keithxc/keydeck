@@ -152,6 +152,17 @@ public final class MainActivity extends Activity {
             if (imm != null) imm.showInputMethodPicker();
         });
 
+        LinearLayout homeRow = makeHorizontalRow(masterCard);
+        addPillButton(homeRow, "Set KeyDeck Home", ACCENT, v ->
+            daemonClient.setHome(getPackageName(), r -> runOnUiThread(() -> {
+                refreshStatus();
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+            })));
+        addPillButton(homeRow, "Restore Orig Home", ACCENT_ALT, v ->
+            daemonClient.restoreHome(r -> runOnUiThread(this::refreshStatus)));
+        addPillButton(homeRow, "Open Home", BORDER, v ->
+            startActivity(new Intent(this, com.keithxc.keydeck.home.KeyDeckHomeActivity.class)));
+
         // Card 2: Viewport Split Height & Keyboard Style
         LinearLayout geomCard = makeCard(root, "VIEWPORT & KEYBOARD STYLE");
         LinearLayout styleRow = makeHorizontalRow(geomCard);

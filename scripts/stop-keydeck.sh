@@ -21,7 +21,7 @@ fi
 am start -n com.keithxc.keydeck/.ui.MainActivity --ez autostop true >/dev/null 2>&1 || true
 sleep 0.3
 if command -v toybox >/dev/null 2>&1; then
-  printf "RESTORE_IME\nSHUTDOWN\n" | toybox nc 127.0.0.1 42917 2>/dev/null || true
+  printf "RESTORE_HOME\nRESTORE_IME\nSHUTDOWN\n" | toybox nc 127.0.0.1 42917 2>/dev/null || true
 fi
 if [ -f /data/local/tmp/keydeck_daemon.pid ]; then
   kill "$(cat /data/local/tmp/keydeck_daemon.pid)" 2>/dev/null || true

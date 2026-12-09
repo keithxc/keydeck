@@ -30,6 +30,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
 import com.keithxc.keydeck.core.DaemonClient;
 import com.keithxc.keydeck.core.KeyDeckConfig;
+import com.keithxc.keydeck.home.HomeBridge;
 import com.keithxc.keydeck.keyboard.KeyDeckView;
 import com.keithxc.keydeck.ui.MainActivity;
 
@@ -83,6 +84,13 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         filter.addAction(ACTION_RELOAD_CONFIG);
         filter.addAction(ACTION_TOGGLE_FULLSCREEN);
         registerReceiver(configReceiver, filter, RECEIVER_NOT_EXPORTED);
+
+        HomeBridge.setOnHomeResumedCallback(() -> {
+            if (fullscreenOverride && !isLandscape && KeyDeckConfig.isEnabled(this)) {
+                fullscreenOverride = false;
+                attachDeckWindow();
+            }
+        });
     }
 
     @Override
@@ -130,6 +138,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
 
     @Override
     public void onDestroy() {
+        HomeBridge.setOnHomeResumedCallback(null);
         try {
             unregisterReceiver(configReceiver);
         } catch (Throwable ignored) {
@@ -284,11 +293,14 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         pillAttached = false;
     }
 
-    // --- KeyDeckView.Listener (Resting mode -> privileged daemon injection) ---
+    // --- KeyDeckView.Listener (Resting mode -> direct HomeBridge or privileged daemon) ---
 
     @Override
     public void onCommitText(String text) {
         if (text == null || text.isEmpty()) return;
+        if (HomeBridge.dispatchChar(text)) {
+            return;
+        }
         char c = text.charAt(0);
         int keyCode = mapCharToKeyCode(c);
         if (keyCode != 0) {
@@ -299,6 +311,25 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
 
     @Override
     public void onKeyEvent(int keyCode, int metaState) {
+        if (HomeBridge.isHomeActive()) {
+            if (keyCode == KeyEvent.KEYCODE_ENTER) {
+                HomeBridge.dispatchEnter();
+                return;
+            }
+            if (keyCode == KeyEvent.KEYCODE_ESCAPE || keyCode == KeyEvent.KEYCODE_BACK) {
+                HomeBridge.dispatchClear();
+                return;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                HomeBridge.dispatchArrow(keyCode);
+                return;
+            }
+            if (keyCode == KeyEvent.KEYCODE_TAB) {
+                HomeBridge.dispatchArrow(KeyEvent.KEYCODE_DPAD_RIGHT);
+                return;
+            }
+        }
         if (keyCode != 0) {
             daemonClient.injectKey(keyCode, metaState);
         }
@@ -306,17 +337,27 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
 
     @Override
     public void onDelete() {
+        if (HomeBridge.dispatchDelete()) {
+            return;
+        }
         daemonClient.injectKey(KeyEvent.KEYCODE_DEL, 0);
     }
 
     @Override
     public void onTrackpadScroll(float vDelta, float hDelta) {
+        if (HomeBridge.dispatchScroll(vDelta)) {
+            return;
+        }
         daemonClient.scroll(vDelta, hDelta);
     }
 
     @Override
     public void onCursorStep(int direction) {
-        daemonClient.injectKey(direction > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT, 0);
+        int code = direction > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT;
+        if (HomeBridge.dispatchArrow(code)) {
+            return;
+        }
+        daemonClient.injectKey(code, 0);
     }
 
     @Override

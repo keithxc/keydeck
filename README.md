@@ -1,8 +1,13 @@
-# KeyDeck (v0.2.0)
+# KeyDeck (v0.3.0)
 
-BlackBerry / Unihertz Titan 2 style fixed lower QWERTY keyboard deck and constrained upper app viewport for non-rooted Android phones, built and live-verified on Samsung Galaxy S24 Ultra (Android 17 / One UI 9.0).
+BlackBerry / Unihertz Titan 2 style keyboard-first Home Launcher, fixed lower QWERTY keyboard deck (Gboard Material You & Titan Obsidian styles), and Display-0 native constrained upper app viewport for non-rooted Android phones, live-verified on Samsung Galaxy S24 Ultra (Android 17 / One UI 9.0).
 
-## Implemented in v0.2.0
+## Implemented in v0.3.0
+
+- **Keyboard-First Home Launcher (`KeyDeckHomeActivity`)**:
+  - Registers as a full Android `HOME` launcher (`SET_HOME` / `RESTORE_HOME` via `uid=2000` `MANAGE_ROLE_HOLDERS`, preserving the original launcher such as Niagara for one-tap restore).
+  - Pure `#000000` OLED upper viewport strictly aligned above `splitY`, featuring clock/date/battery header, 4-column pinned favorites grid with A–Z speed-key badges, and scrollable all-apps index.
+  - **Zero-latency Spotlight Type-to-Launch (`HomeBridge`)**: Tap any letter directly on the lower keyboard deck (no IME popup, 0ms latency) with prefix, initials, package, and Chinese/English alias matching (`wx` -> WeChat, `tm` -> Termux, `gpt` -> ChatGPT, etc.); navigate with arrow keys and launch immediately with `Enter`; swipe the keyboard deck to scroll all apps.
 
 - **Display-0 Native `mode=6` Viewport Daemon (`KeyDeckDaemon`, `uid=2000`)**:
   - Confines foreground apps to `[0, 0 - displayWidth, splitY]` via `IWindowOrganizerController.applyTransaction` with zero Freeform chrome, native status bar, native `FLAG_SECURE`, and instant `ITaskStackListener` app-switch tracking.

@@ -84,6 +84,14 @@ public final class DaemonClient {
         sendAsync("RESTORE_IME", callback);
     }
 
+    public void setHome(String packageName, ResponseCallback callback) {
+        sendAsync("SET_HOME " + packageName, callback);
+    }
+
+    public void restoreHome(ResponseCallback callback) {
+        sendAsync("RESTORE_HOME", callback);
+    }
+
     public void close() {
         executor.execute(this::closeSocket);
         executor.shutdown();
