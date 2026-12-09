@@ -10,7 +10,7 @@ import java.util.Map;
  * Shared configuration, geometry defaults, and Unihertz Titan 2 style A-Z shortcut bindings.
  */
 public final class KeyDeckConfig {
-    public static final String VERSION = "0.4.0";
+    public static final String VERSION = "0.4.1";
     public static final String PREFS_NAME = "keydeck_prefs";
     public static final String DAEMON_HOST = "127.0.0.1";
     public static final int DAEMON_PORT = 42917;

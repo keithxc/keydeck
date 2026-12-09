@@ -54,7 +54,7 @@ public final class KeyModel {
         row.add(new KeyDef(Kind.UTIL_KEY, "↓", "", KeyEvent.KEYCODE_DPAD_DOWN, 0.78f));
         row.add(new KeyDef(Kind.UTIL_KEY, "↑", "", KeyEvent.KEYCODE_DPAD_UP, 0.78f));
         row.add(new KeyDef(Kind.UTIL_KEY, "→", "", KeyEvent.KEYCODE_DPAD_RIGHT, 0.78f));
-        row.add(new KeyDef(Kind.LANG_SWITCH, "中/EN", "", 0, 1.15f));
+        row.add(new KeyDef(Kind.LANG_SWITCH, "LANG", "", 0, 1.05f));
         row.add(new KeyDef(Kind.PAD_TOGGLE, "PAD", "", 0, 0.95f));
         row.add(new KeyDef(Kind.FULL_TOGGLE, "FULL", "", 0, 1.05f));
         return row;

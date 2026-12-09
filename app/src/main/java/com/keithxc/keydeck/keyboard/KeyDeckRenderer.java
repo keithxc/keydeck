@@ -196,10 +196,10 @@ final class KeyDeckRenderer {
         String display = displayLabel(box.def, st);
         if (kind == KeyModel.Kind.SPACE) {
             display = KeyDeckConfig.isPhysicalKeyboardMode(ctx)
-                ? "KeyDeck HID · 滑动滚屏"
-                : (st.mode == KeyDeckView.Mode.TYPING ? "KeyDeck" : "KeyDeck · 滑动滚屏");
+                ? "KeyDeck HID · Swipe to Scroll"
+                : (st.mode == KeyDeckView.Mode.TYPING ? "KeyDeck" : "KeyDeck · Swipe to Scroll");
             labelPaint.setTypeface(sansRegular);
-            labelPaint.setTextSize(30f);
+            labelPaint.setTextSize(28f);
             labelPaint.setColor(GB_TEXT_SUB);
         } else if (kind == KeyModel.Kind.ENTER) {
             labelPaint.setTypeface(sansBold);
