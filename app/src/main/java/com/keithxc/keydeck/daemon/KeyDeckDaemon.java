@@ -1,0 +1,259 @@
+package com.keithxc.keydeck.daemon;
+
+import android.os.Looper;
+import com.keithxc.keydeck.core.KeyDeckConfig;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Privileged uid=2000 daemon launched via app_process (ADB / Shizuku-compatible).
+ * Owns ViewportController (mode=6 bounds + ITaskStackListener) and InputInjector
+ * (key events + SOURCE_MOUSE ACTION_SCROLL for Titan 2 keyboard trackpad scrolling).
+ */
+public final class KeyDeckDaemon {
+    private final ViewportController viewport;
+    private final InputInjector injector;
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    private final AtomicBoolean running = new AtomicBoolean(true);
+
+    private volatile ScheduledFuture<?> pendingReconcile;
+    private volatile ServerSocket serverSocket;
+    private volatile String originalImeId = "";
+
+    private KeyDeckDaemon() throws Exception {
+        this.viewport = new ViewportController();
+        this.injector = new InputInjector();
+        this.originalImeId = readDefaultIme();
+    }
+
+    public static void main(String[] args) throws Exception {
+        Looper.prepareMainLooper();
+        KeyDeckDaemon daemon = new KeyDeckDaemon();
+        daemon.run(args);
+    }
+
+    private void run(String[] args) throws Exception {
+        boolean startEnabled = false;
+        int initialSplitY = 2120;
+        for (int i = 0; i < args.length; i++) {
+            if ("--enabled".equals(args[i])) {
+                startEnabled = true;
+            } else if ("--split-y".equals(args[i]) && i + 1 < args.length) {
+                initialSplitY = Integer.parseInt(args[++i]);
+            }
+        }
+
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            running.set(false);
+            viewport.unregisterTaskListener();
+            viewport.restoreAllTasks();
+            closeServer();
+        }));
+
+        viewport.setSplitY(initialSplitY);
+        viewport.registerTaskListener(this::scheduleReconcile);
+        if (startEnabled) {
+            viewport.setEnabled(true);
+        }
+
+        // Lightweight safety reconcile for rotation & delayed activity transitions
+        scheduler.scheduleAtFixedRate(() -> {
+            if (running.get() && viewport.isEnabled()) {
+                viewport.reconcileForegroundTask();
+            }
+        }, 500, 600, TimeUnit.MILLISECONDS);
+
+        serverSocket = new ServerSocket(
+            KeyDeckConfig.DAEMON_PORT, 16, InetAddress.getByName(KeyDeckConfig.DAEMON_HOST)
+        );
+        serverSocket.setReuseAddress(true);
+        System.out.println("KeyDeckDaemon v" + KeyDeckConfig.VERSION
+            + " listening on " + KeyDeckConfig.DAEMON_HOST + ":" + KeyDeckConfig.DAEMON_PORT
+            + " display=" + viewport.getDisplayWidth() + "x" + viewport.getDisplayHeight()
+            + " origIme=" + originalImeId);
+
+        while (running.get()) {
+            try {
+                Socket client = serverSocket.accept();
+                client.setTcpNoDelay(true);
+                Thread handler = new Thread(() -> handleClient(client), "KeyDeckClient");
+                handler.setDaemon(true);
+                handler.start();
+            } catch (Throwable t) {
+                if (running.get()) {
+                    System.err.println("KeyDeckDaemon accept error: " + t);
+                }
+            }
+        }
+
+        viewport.unregisterTaskListener();
+        viewport.restoreAllTasks();
+        scheduler.shutdownNow();
+    }
+
+    private void scheduleReconcile() {
+        ScheduledFuture<?> prev = pendingReconcile;
+        if (prev != null) {
+            prev.cancel(false);
+        }
+        pendingReconcile = scheduler.schedule(viewport::reconcileForegroundTask, 18, TimeUnit.MILLISECONDS);
+    }
+
+    private void handleClient(Socket client) {
+        try (Socket s = client;
+             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+             BufferedWriter out = new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while (running.get() && (line = in.readLine()) != null) {
+                String response = dispatch(line.trim());
+                out.write(response);
+                out.write('\n');
+                out.flush();
+                if ("OK bye".equals(response)) {
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private String dispatch(String cmd) {
+        if (cmd.isEmpty()) return "OK";
+        String[] parts = cmd.split("\\s+");
+        String op = parts[0];
+
+        try {
+            switch (op) {
+                case "PING":
+                    return "OK pong v=" + KeyDeckConfig.VERSION;
+                case "STATUS":
+                    return "OK enabled=" + (viewport.isEnabled() ? 1 : 0)
+                        + " splitY=" + viewport.getSplitY()
+                        + " w=" + viewport.getDisplayWidth()
+                        + " h=" + viewport.getDisplayHeight()
+                        + " full=" + (viewport.isFullscreenOverride() ? 1 : 0)
+                        + " land=" + (viewport.isLandscape() ? 1 : 0)
+                        + " taskId=" + viewport.getLastTopTaskId()
+                        + " pkg=" + viewport.getLastTopPackage();
+                case "SET_ENABLED": {
+                    boolean en = parts.length > 1 && "1".equals(parts[1]);
+                    viewport.setEnabled(en);
+                    return "OK enabled=" + (en ? 1 : 0);
+                }
+                case "SET_SPLIT_Y": {
+                    if (parts.length < 2) return "ERR missing_split_y";
+                    viewport.setSplitY(Integer.parseInt(parts[1]));
+                    return "OK splitY=" + viewport.getSplitY();
+                }
+                case "TOGGLE_FULLSCREEN": {
+                    boolean nowFull = viewport.toggleFullscreenCurrent();
+                    return "OK full=" + (nowFull ? 1 : 0);
+                }
+                case "SET_ALLOWLIST": {
+                    String csv = cmd.length() > op.length() ? cmd.substring(op.length()).trim() : "";
+                    viewport.setAllowlistCsv(csv);
+                    return "OK";
+                }
+                case "INJECT_KEY": {
+                    if (parts.length < 2) return "ERR missing_key";
+                    int keyCode = Integer.parseInt(parts[1]);
+                    int meta = parts.length > 2 ? Integer.parseInt(parts[2]) : 0;
+                    boolean ok = injector.injectKey(keyCode, meta);
+                    return ok ? "OK" : "ERR inject_key";
+                }
+                case "SCROLL": {
+                    if (parts.length < 3) return "ERR missing_scroll";
+                    float v = Float.parseFloat(parts[1]);
+                    float h = Float.parseFloat(parts[2]);
+                    float cx = viewport.getDisplayWidth() * 0.5f;
+                    float cy = viewport.getSplitY() * 0.5f;
+                    boolean ok = injector.injectScroll(cx, cy, v, h);
+                    return ok ? "OK" : "ERR inject_scroll";
+                }
+                case "SET_IME": {
+                    if (parts.length < 2) return "ERR missing_ime";
+                    String target = parts[1];
+                    runShell("ime", "enable", target);
+                    runShell("ime", "set", target);
+                    return "OK ime=" + target;
+                }
+                case "RESTORE_IME": {
+                    if (!originalImeId.isEmpty() && !KeyDeckConfig.IME_ID.equals(originalImeId)) {
+                        runShell("ime", "set", originalImeId);
+                        return "OK ime=" + originalImeId;
+                    }
+                    return "OK ime=unchanged";
+                }
+                case "SHUTDOWN": {
+                    running.set(false);
+                    viewport.unregisterTaskListener();
+                    viewport.restoreAllTasks();
+                    closeServer();
+                    return "OK bye";
+                }
+                default:
+                    return "ERR unknown_cmd";
+            }
+        } catch (Throwable t) {
+            return "ERR " + t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+    }
+
+    private void closeServer() {
+        try {
+            if (serverSocket != null) {
+                serverSocket.close();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static final String ORIG_IME_FILE = "/data/local/tmp/keydeck_orig_ime";
+    private static final String FALLBACK_IME = "com.google.android.inputmethod.latin/com.google.android.inputmethod.latin.LatinIME";
+
+    private static String readDefaultIme() {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"settings", "get", "secure", "default_input_method"});
+            String current;
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String s = br.readLine();
+                p.waitFor();
+                current = s != null ? s.trim() : "";
+            }
+            if (!current.isEmpty() && !KeyDeckConfig.IME_ID.equals(current)) {
+                try (java.io.FileWriter fw = new java.io.FileWriter(ORIG_IME_FILE)) {
+                    fw.write(current);
+                } catch (Throwable ignored) {
+                }
+                return current;
+            }
+            java.io.File f = new java.io.File(ORIG_IME_FILE);
+            if (f.exists()) {
+                try (BufferedReader br = new BufferedReader(new java.io.FileReader(f))) {
+                    String saved = br.readLine();
+                    if (saved != null && !saved.trim().isEmpty() && !KeyDeckConfig.IME_ID.equals(saved.trim())) {
+                        return saved.trim();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return FALLBACK_IME;
+    }
+
+    private static void runShell(String... cmd) throws Exception {
+        Process p = Runtime.getRuntime().exec(cmd);
+        p.waitFor();
+    }
+}

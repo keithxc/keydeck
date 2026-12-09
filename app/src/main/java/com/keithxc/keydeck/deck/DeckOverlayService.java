@@ -1,0 +1,368 @@
+package com.keithxc.keydeck.deck;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.WindowMetrics;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.TextView;
+import com.keithxc.keydeck.core.DaemonClient;
+import com.keithxc.keydeck.core.KeyDeckConfig;
+import com.keithxc.keydeck.keyboard.KeyDeckView;
+import com.keithxc.keydeck.ui.MainActivity;
+
+/**
+ * Foreground service hosting the persistent Layer-2038 Resting Keyboard Deck.
+ * Stays visually flush with the bottom of Display 0 directly beneath KeyDeckImeService (Layer 2011),
+ * never steals focus from the upper mode=6 app, and implements Titan 2 scroll + A-Z app shortcuts.
+ */
+public final class DeckOverlayService extends Service implements KeyDeckView.Listener {
+    public static final String ACTION_START = "com.keithxc.keydeck.ACTION_START";
+    public static final String ACTION_STOP = "com.keithxc.keydeck.ACTION_STOP";
+    public static final String ACTION_RELOAD_CONFIG = "com.keithxc.keydeck.ACTION_RELOAD_CONFIG";
+    public static final String ACTION_TOGGLE_FULLSCREEN = "com.keithxc.keydeck.ACTION_TOGGLE_FULLSCREEN";
+
+    private static final String CHANNEL_ID = "keydeck_active";
+    private static final int NOTIFICATION_ID = 1001;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private WindowManager windowManager;
+    private DaemonClient daemonClient;
+    private KeyDeckView deckView;
+    private TextView restorePill;
+
+    private boolean deckAttached = false;
+    private boolean pillAttached = false;
+    private boolean fullscreenOverride = false;
+    private boolean isLandscape = false;
+    private int displayHeightPx = KeyDeckConfig.DEFAULT_DISPLAY_HEIGHT;
+    private int navBarPx = KeyDeckConfig.DEFAULT_NAV_BAR_PX;
+
+    private final BroadcastReceiver configReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (ACTION_RELOAD_CONFIG.equals(intent.getAction())) {
+                applyGeometryAndSyncDaemon();
+            } else if (ACTION_TOGGLE_FULLSCREEN.equals(intent.getAction())) {
+                onToggleFullscreen();
+            }
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        daemonClient = new DaemonClient();
+        refreshDisplayMetrics();
+        isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(ACTION_RELOAD_CONFIG);
+        filter.addAction(ACTION_TOGGLE_FULLSCREEN);
+        registerReceiver(configReceiver, filter, RECEIVER_NOT_EXPORTED);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent != null ? intent.getAction() : ACTION_START;
+        if (ACTION_STOP.equals(action)) {
+            KeyDeckConfig.setEnabled(this, false);
+            daemonClient.setEnabled(false, null);
+            removeDeckWindow();
+            removeRestorePill();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        startForegroundWithNotification();
+        KeyDeckConfig.setEnabled(this, true);
+        fullscreenOverride = false;
+        applyGeometryAndSyncDaemon();
+
+        if (Settings.canDrawOverlays(this) && !isLandscape) {
+            attachDeckWindow();
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean nowLand = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        if (nowLand != isLandscape) {
+            isLandscape = nowLand;
+            if (isLandscape) {
+                removeDeckWindow();
+                removeRestorePill();
+            } else if (KeyDeckConfig.isEnabled(this) && Settings.canDrawOverlays(this)) {
+                if (fullscreenOverride) {
+                    attachRestorePill();
+                } else {
+                    attachDeckWindow();
+                }
+            }
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        try {
+            unregisterReceiver(configReceiver);
+        } catch (Throwable ignored) {
+        }
+        removeDeckWindow();
+        removeRestorePill();
+        if (daemonClient != null) {
+            daemonClient.setEnabled(false, null);
+            daemonClient.close();
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private void startForegroundWithNotification() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        NotificationChannel ch = new NotificationChannel(
+            CHANNEL_ID, "KeyDeck Active", NotificationManager.IMPORTANCE_LOW
+        );
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+
+        Intent openIntent = new Intent(this, MainActivity.class);
+        PendingIntent openPi = PendingIntent.getActivity(
+            this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+        Intent stopIntent = new Intent(this, DeckOverlayService.class).setAction(ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(
+            this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+
+        Notification notif = new Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("KeyDeck v" + KeyDeckConfig.VERSION + " Active")
+            .setContentText("Upper viewport confined · Swipe keyboard to scroll")
+            .setSmallIcon(android.R.drawable.ic_menu_edit)
+            .setOngoing(true)
+            .setContentIntent(openPi)
+            .addAction(new Notification.Action.Builder(null, "Stop", stopPi).build())
+            .build();
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(NOTIFICATION_ID, notif);
+        }
+    }
+
+    private void refreshDisplayMetrics() {
+        WindowMetrics metrics = windowManager.getMaximumWindowMetrics();
+        Rect bounds = metrics.getBounds();
+        displayHeightPx = Math.max(bounds.width(), bounds.height());
+        int insetBottom = metrics.getWindowInsets()
+            .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
+        navBarPx = insetBottom > 0 ? insetBottom : KeyDeckConfig.DEFAULT_NAV_BAR_PX;
+    }
+
+    private void applyGeometryAndSyncDaemon() {
+        refreshDisplayMetrics();
+        int splitY = KeyDeckConfig.computeSplitY(this, displayHeightPx);
+        int deckH = KeyDeckConfig.computeDeckHeightPx(this, displayHeightPx);
+        daemonClient.setAllowlist(KeyDeckConfig.DEFAULT_ALLOWLIST_CSV);
+        daemonClient.setSplitY(splitY, null);
+        daemonClient.setEnabled(true, null);
+
+        if (deckView != null && deckAttached) {
+            deckView.updateGeometry(deckH, navBarPx);
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) deckView.getLayoutParams();
+            lp.height = deckH;
+            windowManager.updateViewLayout(deckView, lp);
+        }
+    }
+
+    private void attachDeckWindow() {
+        removeRestorePill();
+        if (deckAttached || !Settings.canDrawOverlays(this)) return;
+        refreshDisplayMetrics();
+        int deckH = KeyDeckConfig.computeDeckHeightPx(this, displayHeightPx);
+
+        deckView = new KeyDeckView(this, KeyDeckView.Mode.RESTING, deckH, navBarPx, this);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            deckH,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.OPAQUE
+        );
+        lp.gravity = Gravity.BOTTOM | Gravity.START;
+        lp.setFitInsetsTypes(0);
+        lp.setTitle("KeyDeckRestingDeck");
+        windowManager.addView(deckView, lp);
+        deckAttached = true;
+    }
+
+    private void removeDeckWindow() {
+        if (!deckAttached || deckView == null) return;
+        try {
+            windowManager.removeViewImmediate(deckView);
+        } catch (Throwable ignored) {
+        }
+        deckView = null;
+        deckAttached = false;
+    }
+
+    private void attachRestorePill() {
+        removeDeckWindow();
+        if (pillAttached || !Settings.canDrawOverlays(this)) return;
+
+        TextView pill = new TextView(this);
+        pill.setText("⌨ DECK");
+        pill.setTextColor(0xFF34D399);
+        pill.setTextSize(12f);
+        pill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        pill.setPadding(28, 16, 28, 16);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xE611141B);
+        bg.setCornerRadius(40f);
+        bg.setStroke(2, 0xFF34D399);
+        pill.setBackground(bg);
+        pill.setOnClickListener(v -> onToggleFullscreen());
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        );
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.x = 24;
+        lp.y = navBarPx + 32;
+        lp.setTitle("KeyDeckRestorePill");
+        windowManager.addView(pill, lp);
+        restorePill = pill;
+        pillAttached = true;
+    }
+
+    private void removeRestorePill() {
+        if (!pillAttached || restorePill == null) return;
+        try {
+            windowManager.removeViewImmediate(restorePill);
+        } catch (Throwable ignored) {
+        }
+        restorePill = null;
+        pillAttached = false;
+    }
+
+    // --- KeyDeckView.Listener (Resting mode -> privileged daemon injection) ---
+
+    @Override
+    public void onCommitText(String text) {
+        if (text == null || text.isEmpty()) return;
+        char c = text.charAt(0);
+        int keyCode = mapCharToKeyCode(c);
+        if (keyCode != 0) {
+            int meta = Character.isUpperCase(c) ? (KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON) : 0;
+            daemonClient.injectKey(keyCode, meta);
+        }
+    }
+
+    @Override
+    public void onKeyEvent(int keyCode, int metaState) {
+        if (keyCode != 0) {
+            daemonClient.injectKey(keyCode, metaState);
+        }
+    }
+
+    @Override
+    public void onDelete() {
+        daemonClient.injectKey(KeyEvent.KEYCODE_DEL, 0);
+    }
+
+    @Override
+    public void onTrackpadScroll(float vDelta, float hDelta) {
+        daemonClient.scroll(vDelta, hDelta);
+    }
+
+    @Override
+    public void onCursorStep(int direction) {
+        daemonClient.injectKey(direction > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT, 0);
+    }
+
+    @Override
+    public void onLetterShortcut(char upperLetter) {
+        KeyDeckConfig.ShortcutEntry sc = KeyDeckConfig.getShortcut(upperLetter);
+        if (sc == null) return;
+        Intent launch = getPackageManager().getLaunchIntentForPackage(sc.packageName);
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(launch);
+        } else if (deckView != null) {
+            deckView.showBanner("NOT INSTALLED: " + sc.label.toUpperCase());
+        }
+    }
+
+    @Override
+    public void onToggleFullscreen() {
+        daemonClient.toggleFullscreen(resp -> mainHandler.post(() -> {
+            fullscreenOverride = resp != null && resp.contains("full=1");
+            if (fullscreenOverride) {
+                attachRestorePill();
+            } else {
+                attachDeckWindow();
+                if (deckView != null) {
+                    deckView.setFullscreenActive(false);
+                    deckView.showBanner("VIEWPORT RESTORED");
+                }
+            }
+        }));
+    }
+
+    @Override
+    public void onSwitchIme() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.showInputMethodPicker();
+        }
+    }
+
+    private static int mapCharToKeyCode(char c) {
+        if (c == ' ') return KeyEvent.KEYCODE_SPACE;
+        if (c == ',') return KeyEvent.KEYCODE_COMMA;
+        if (c == '.') return KeyEvent.KEYCODE_PERIOD;
+        if (c >= 'a' && c <= 'z') return KeyEvent.KEYCODE_A + (c - 'a');
+        if (c >= 'A' && c <= 'Z') return KeyEvent.KEYCODE_A + (c - 'A');
+        if (c >= '0' && c <= '9') return KeyEvent.KEYCODE_0 + (c - '0');
+        return 0;
+    }
+}

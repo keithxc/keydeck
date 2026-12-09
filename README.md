@@ -1,6 +1,32 @@
-# KeyDeck (v0.1.0)
+# KeyDeck (v0.2.0)
 
-BlackBerry-style fixed lower QWERTY keyboard deck and constrained upper app viewport for non-rooted Android phones, starting with Samsung Galaxy S24 Ultra (Android 17 / One UI 9.0).
+BlackBerry / Unihertz Titan 2 style fixed lower QWERTY keyboard deck and constrained upper app viewport for non-rooted Android phones, built and live-verified on Samsung Galaxy S24 Ultra (Android 17 / One UI 9.0).
+
+## Implemented in v0.2.0
+
+- **Display-0 Native `mode=6` Viewport Daemon (`KeyDeckDaemon`, `uid=2000`)**:
+  - Confines foreground apps to `[0, 0 - displayWidth, splitY]` via `IWindowOrganizerController.applyTransaction` with zero Freeform chrome, native status bar, native `FLAG_SECURE`, and instant `ITaskStackListener` app-switch tracking.
+  - Landscape auto-suspend and one-tap Fullscreen Toggle (`FULL` key + floating `⌨ DECK` restore pill).
+- **Dual-Theme Pixel-Matched Keyboard Deck (`KeyDeckView` + `KeyDeckRenderer`)**:
+  - **Gboard Material You Dark (default)**: Pure OLED `#000000` canvas, borderless `#2E2E2E` rounded letter keys, `#171717` tonal modifiers, full-capsule `#80CBC4` teal Enter pill, borderless top utility toolbar, and elevated key-press preview popup. Also matches real Gboard visually if you switch IME back to Gboard for Chinese/Xiaohe Shuangpin!
+  - **Titan Obsidian**: Matte charcoal deck with metallic horizontal frets and beveled rims.
+- **Unihertz Titan 2 / Titan 2 Elite Interactions**:
+  - **Scroll Assistant**: Swipe directly across the keyboard surface (single-finger on Resting Deck or `PAD` lock, two-finger during Typing) to smoothly scroll the upper app with inertial momentum fling via collision-free `SOURCE_MOUSE ACTION_SCROLL`.
+  - **Cursor Assistant**: Slide left/right across the Spacebar for tactile haptic cursor stepping.
+  - **A–Z Long-Press App Shortcuts**: Hold letters on the Resting Deck (`W`=WeChat, `C`=Chrome, `T`=Termux, `X`=X, `R`=Reddit, `G`=ChatGPT, `O`=Obsidian, `D`=DeskPort, `N`=Silex, etc.) to launch apps directly into the upper viewport.
+  - **Terminal & Universal Shortcuts**: `ESC`, `TAB`, sticky `CTRL`/`ALT` (`Ctrl+C/V/X/A/Z/L`), arrow keys, `BACK`/`HOME`, continuous hold-to-delete, and long-press `SPACE` to switch IME.
+
+## Quick Build & Live Deploy (ADB)
+
+All build outputs resolve under the external shared build root via `../tools/build-paths.py --project keydeck`.
+
+```bash
+# Build signed APK + install + start uid=2000 daemon + activate Resting Deck & IME
+./scripts/build-and-run.sh --deploy
+
+# Cleanly stop KeyDeck, restore all windows to fullscreen, and restore Gboard
+./scripts/stop-keydeck.sh
+```
 
 ## Verified Feasibility Summary
 
