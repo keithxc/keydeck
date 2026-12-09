@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class KeyDeckDaemon {
     private final ViewportController viewport;
     private final InputInjector injector;
+    private final UhidKeyboard uhidKeyboard = new UhidKeyboard();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private final AtomicBoolean running = new AtomicBoolean(true);
 
@@ -31,6 +32,7 @@ public final class KeyDeckDaemon {
     private volatile ServerSocket serverSocket;
     private volatile String originalImeId = "";
     private volatile String originalHomePkg = "";
+    private volatile boolean physicalMode = true;
 
     private KeyDeckDaemon() throws Exception {
         this.viewport = new ViewportController();
@@ -47,10 +49,12 @@ public final class KeyDeckDaemon {
 
     private void run(String[] args) throws Exception {
         boolean startEnabled = false;
-        int initialSplitY = 2120;
+        int initialSplitY = 2090;
         for (int i = 0; i < args.length; i++) {
             if ("--enabled".equals(args[i])) {
                 startEnabled = true;
+            } else if ("--no-physical".equals(args[i])) {
+                physicalMode = false;
             } else if ("--split-y".equals(args[i]) && i + 1 < args.length) {
                 initialSplitY = Integer.parseInt(args[++i]);
             }
@@ -58,6 +62,7 @@ public final class KeyDeckDaemon {
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             running.set(false);
+            uhidKeyboard.close();
             viewport.unregisterTaskListener();
             viewport.restoreAllTasks();
             closeServer();
@@ -67,6 +72,7 @@ public final class KeyDeckDaemon {
         viewport.registerTaskListener(this::scheduleReconcile);
         if (startEnabled) {
             viewport.setEnabled(true);
+            syncUhidState(true);
         }
 
         // Lightweight safety reconcile for rotation & delayed activity transitions
@@ -83,6 +89,7 @@ public final class KeyDeckDaemon {
         System.out.println("KeyDeckDaemon v" + KeyDeckConfig.VERSION
             + " listening on " + KeyDeckConfig.DAEMON_HOST + ":" + KeyDeckConfig.DAEMON_PORT
             + " display=" + viewport.getDisplayWidth() + "x" + viewport.getDisplayHeight()
+            + " uhid=" + (uhidKeyboard.isOpen() ? 1 : 0)
             + " origIme=" + originalImeId
             + " origHome=" + originalHomePkg);
 
@@ -100,9 +107,23 @@ public final class KeyDeckDaemon {
             }
         }
 
+        uhidKeyboard.close();
         viewport.unregisterTaskListener();
         viewport.restoreAllTasks();
         scheduler.shutdownNow();
+    }
+
+    private void syncUhidState(boolean shouldBeActive) {
+        if (shouldBeActive && physicalMode) {
+            if (uhidKeyboard.open()) {
+                try {
+                    runShell("settings", "put", "secure", "show_ime_with_hard_keyboard", "0");
+                } catch (Throwable ignored) {
+                }
+            }
+        } else {
+            uhidKeyboard.close();
+        }
     }
 
     private void scheduleReconcile() {
@@ -142,6 +163,7 @@ public final class KeyDeckDaemon {
                     return "OK pong v=" + KeyDeckConfig.VERSION;
                 case "STATUS":
                     return "OK enabled=" + (viewport.isEnabled() ? 1 : 0)
+                        + " uhid=" + (uhidKeyboard.isOpen() ? 1 : 0)
                         + " splitY=" + viewport.getSplitY()
                         + " w=" + viewport.getDisplayWidth()
                         + " h=" + viewport.getDisplayHeight()
@@ -152,7 +174,13 @@ public final class KeyDeckDaemon {
                 case "SET_ENABLED": {
                     boolean en = parts.length > 1 && "1".equals(parts[1]);
                     viewport.setEnabled(en);
-                    return "OK enabled=" + (en ? 1 : 0);
+                    syncUhidState(en);
+                    return "OK enabled=" + (en ? 1 : 0) + " uhid=" + (uhidKeyboard.isOpen() ? 1 : 0);
+                }
+                case "SET_PHYSICAL_MODE": {
+                    physicalMode = parts.length > 1 && "1".equals(parts[1]);
+                    syncUhidState(viewport.isEnabled());
+                    return "OK physical=" + (physicalMode ? 1 : 0) + " uhid=" + (uhidKeyboard.isOpen() ? 1 : 0);
                 }
                 case "SET_SPLIT_Y": {
                     if (parts.length < 2) return "ERR missing_split_y";
@@ -175,12 +203,44 @@ public final class KeyDeckDaemon {
                     boolean ok = injector.injectKey(keyCode, meta);
                     return ok ? "OK" : "ERR inject_key";
                 }
+                case "HID_KEY": {
+                    if (parts.length < 2) return "ERR missing_key";
+                    int keyCode = Integer.parseInt(parts[1]);
+                    int meta = parts.length > 2 ? Integer.parseInt(parts[2]) : 0;
+                    if (uhidKeyboard.isOpen()) {
+                        HidKeyMap.HidStroke stroke = HidKeyMap.fromKeyCode(keyCode, meta);
+                        if (stroke != null) {
+                            return uhidKeyboard.tapStroke(stroke) ? "OK" : "ERR hid_key";
+                        }
+                    }
+                    return injector.injectKey(keyCode, meta) ? "OK" : "ERR inject_key";
+                }
+                case "HID_CHAR": {
+                    if (parts.length < 2) return "ERR missing_char";
+                    char ch = (char) Integer.parseInt(parts[1]);
+                    if (uhidKeyboard.isOpen()) {
+                        HidKeyMap.HidStroke stroke = HidKeyMap.fromChar(ch);
+                        if (stroke != null) {
+                            return uhidKeyboard.tapStroke(stroke) ? "OK" : "ERR hid_char";
+                        }
+                    }
+                    return "ERR unmapped_char";
+                }
+                case "HID_LANG_SWITCH": {
+                    if (uhidKeyboard.isOpen()) {
+                        boolean ok = uhidKeyboard.tapStroke(
+                            new HidKeyMap.HidStroke(HidKeyMap.MOD_LSHIFT, 0x2C)
+                        );
+                        return ok ? "OK" : "ERR hid_lang";
+                    }
+                    return injector.injectKey(android.view.KeyEvent.KEYCODE_LANGUAGE_SWITCH, 0) ? "OK" : "ERR lang";
+                }
                 case "SCROLL": {
                     if (parts.length < 3) return "ERR missing_scroll";
                     float v = Float.parseFloat(parts[1]);
                     float h = Float.parseFloat(parts[2]);
                     float cx = viewport.getDisplayWidth() * 0.5f;
-                    float cy = viewport.getSplitY() * 0.5f;
+                    float cy = viewport.getSplitY() * 0.65f;
                     boolean ok = injector.injectScroll(cx, cy, v, h);
                     return ok ? "OK" : "ERR inject_scroll";
                 }
@@ -213,6 +273,7 @@ public final class KeyDeckDaemon {
                 }
                 case "SHUTDOWN": {
                     running.set(false);
+                    uhidKeyboard.close();
                     viewport.unregisterTaskListener();
                     viewport.restoreAllTasks();
                     closeServer();

@@ -67,6 +67,22 @@ public final class DaemonClient {
         sendAsync("INJECT_KEY " + keyCode + " " + metaState);
     }
 
+    public void hidKey(int keyCode, int metaState) {
+        sendAsync("HID_KEY " + keyCode + " " + metaState);
+    }
+
+    public void hidChar(char ch) {
+        sendAsync("HID_CHAR " + (int) ch);
+    }
+
+    public void hidLangSwitch() {
+        sendAsync("HID_LANG_SWITCH");
+    }
+
+    public void setPhysicalMode(boolean enabled, ResponseCallback callback) {
+        sendAsync("SET_PHYSICAL_MODE " + (enabled ? "1" : "0"), callback);
+    }
+
     public void scroll(float vDelta, float hDelta) {
         String cmd = String.format(Locale.US, "SCROLL %.3f %.3f", vDelta, hDelta);
         sendAsync(cmd);

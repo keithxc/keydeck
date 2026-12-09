@@ -6,6 +6,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import com.keithxc.keydeck.core.KeyDeckConfig;
+import com.keithxc.keydeck.home.HomeBridge;
 import java.util.List;
 
 /**
@@ -124,7 +125,7 @@ final class KeyDeckRenderer {
 
         boolean shortcutsEnabled = KeyDeckConfig.isLetterShortcutsEnabled(ctx);
         for (KeyBox box : boxes) {
-            drawGboardKey(canvas, box, st, shortcutsEnabled);
+            drawGboardKey(ctx, canvas, box, st, shortcutsEnabled);
         }
 
         // Gboard-style floating key press popup preview for character keys
@@ -141,7 +142,7 @@ final class KeyDeckRenderer {
         }
     }
 
-    private void drawGboardKey(Canvas canvas, KeyBox box, RenderState st, boolean shortcutsEnabled) {
+    private void drawGboardKey(Context ctx, Canvas canvas, KeyBox box, RenderState st, boolean shortcutsEnabled) {
         RectF r = box.rect;
         KeyModel.Kind kind = box.def.kind;
         boolean pressed = (box == st.pressedBox && !st.trackpadDragging);
@@ -194,9 +195,11 @@ final class KeyDeckRenderer {
         // Key legend typography (clean airy Google Sans / Roboto Regular)
         String display = displayLabel(box.def, st);
         if (kind == KeyModel.Kind.SPACE) {
-            display = (st.mode == KeyDeckView.Mode.TYPING) ? "KeyDeck" : "KeyDeck · 滑动滚屏";
+            display = KeyDeckConfig.isPhysicalKeyboardMode(ctx)
+                ? "KeyDeck HID · 滑动滚屏"
+                : (st.mode == KeyDeckView.Mode.TYPING ? "KeyDeck" : "KeyDeck · 滑动滚屏");
             labelPaint.setTypeface(sansRegular);
-            labelPaint.setTextSize(31f);
+            labelPaint.setTextSize(30f);
             labelPaint.setColor(GB_TEXT_SUB);
         } else if (kind == KeyModel.Kind.ENTER) {
             labelPaint.setTypeface(sansBold);
@@ -213,14 +216,14 @@ final class KeyDeckRenderer {
         }
         drawCenteredText(canvas, labelPaint, display, r.centerX(), r.centerY());
 
-        // Subtle corner hint (numbers/symbols in typing, subtle teal shortcut badge in resting)
+        // Subtle corner hint (numbers/symbols in apps, shortcut badge on Home or when enabled in apps)
         if (kind == KeyModel.Kind.CHAR && !box.def.subLabel.isEmpty()) {
             subPaint.setTypeface(sansRegular);
             subPaint.setTextSize(22f);
-            boolean hasShortcut = (st.mode == KeyDeckView.Mode.RESTING && shortcutsEnabled
+            boolean showShortcuts = st.mode == KeyDeckView.Mode.RESTING && shortcutsEnabled
                 && !st.symMode && box.def.label.length() == 1
-                && KeyDeckConfig.getShortcut(box.def.label.charAt(0)) != null);
-            if (hasShortcut) {
+                && (HomeBridge.isHomeActive() || KeyDeckConfig.isShortcutsInAppsEnabled(ctx));
+            if (showShortcuts && KeyDeckConfig.getShortcut(box.def.label.charAt(0)) != null) {
                 KeyDeckConfig.ShortcutEntry sc = KeyDeckConfig.getShortcut(box.def.label.charAt(0));
                 subPaint.setColor(0x9980CBC4);
                 String tag = sc.label.length() > 3 ? sc.label.substring(0, 3) : sc.label;

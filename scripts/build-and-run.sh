@@ -9,7 +9,7 @@ ANDROID_SDK="${ANDROID_SDK_ROOT:-/Volumes/mm4_2t/data/android/sdk}"
 DEPLOY=0
 SERIAL=""
 SPLIT_Y="2090"
-ACTIVATE_IME=1
+ACTIVATE_IME=0
 SET_HOME=0
 
 while [[ $# -gt 0 ]]; do
@@ -148,8 +148,14 @@ cat /data/local/tmp/keydeck_daemon.log | head -n 5
 '
 
 if [[ "$ACTIVATE_IME" -eq 1 ]]; then
-  echo "[Deploy] Activating KeyDeck IME..."
+  echo "[Deploy] Activating KeyDeck software IME..."
   "$ADB" "${ADB_ARGS[@]}" shell "ime set com.keithxc.keydeck/.ime.KeyDeckImeService"
+else
+  echo "[Deploy] Physical Keyboard Mode (UHID) active — using real Gboard/system IME with show_ime_with_hard_keyboard=0..."
+  "$ADB" "${ADB_ARGS[@]}" shell "
+    settings put secure show_ime_with_hard_keyboard 0
+    ime set com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME
+  "
 fi
 
 echo "[Deploy] Launching KeyDeck dashboard + Starting Resting Keyboard Deck..."

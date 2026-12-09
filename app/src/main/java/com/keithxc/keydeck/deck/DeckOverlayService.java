@@ -204,6 +204,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         int splitY = KeyDeckConfig.computeSplitY(this, displayHeightPx);
         int deckH = KeyDeckConfig.computeDeckHeightPx(this, displayHeightPx);
         daemonClient.setAllowlist(KeyDeckConfig.DEFAULT_ALLOWLIST_CSV);
+        daemonClient.setPhysicalMode(KeyDeckConfig.isPhysicalKeyboardMode(this), null);
         daemonClient.setSplitY(splitY, null);
         daemonClient.setEnabled(true, null);
 
@@ -302,6 +303,10 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
             return;
         }
         char c = text.charAt(0);
+        if (KeyDeckConfig.isPhysicalKeyboardMode(this)) {
+            daemonClient.hidChar(c);
+            return;
+        }
         int keyCode = mapCharToKeyCode(c);
         if (keyCode != 0) {
             int meta = Character.isUpperCase(c) ? (KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON) : 0;
@@ -331,7 +336,11 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
             }
         }
         if (keyCode != 0) {
-            daemonClient.injectKey(keyCode, metaState);
+            if (KeyDeckConfig.isPhysicalKeyboardMode(this)) {
+                daemonClient.hidKey(keyCode, metaState);
+            } else {
+                daemonClient.injectKey(keyCode, metaState);
+            }
         }
     }
 
@@ -340,7 +349,11 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         if (HomeBridge.dispatchDelete()) {
             return;
         }
-        daemonClient.injectKey(KeyEvent.KEYCODE_DEL, 0);
+        if (KeyDeckConfig.isPhysicalKeyboardMode(this)) {
+            daemonClient.hidKey(KeyEvent.KEYCODE_DEL, 0);
+        } else {
+            daemonClient.injectKey(KeyEvent.KEYCODE_DEL, 0);
+        }
     }
 
     @Override
@@ -357,7 +370,11 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         if (HomeBridge.dispatchArrow(code)) {
             return;
         }
-        daemonClient.injectKey(code, 0);
+        if (KeyDeckConfig.isPhysicalKeyboardMode(this)) {
+            daemonClient.hidKey(code, 0);
+        } else {
+            daemonClient.injectKey(code, 0);
+        }
     }
 
     @Override
@@ -391,6 +408,10 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
 
     @Override
     public void onSwitchIme() {
+        if (KeyDeckConfig.isPhysicalKeyboardMode(this)) {
+            daemonClient.hidLangSwitch();
+            return;
+        }
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) {
             imm.showInputMethodPicker();

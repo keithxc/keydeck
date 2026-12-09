@@ -1,10 +1,15 @@
-# KeyDeck (v0.3.0)
+# KeyDeck (v0.4.0)
 
-BlackBerry / Unihertz Titan 2 style keyboard-first Home Launcher, fixed lower QWERTY keyboard deck (Gboard Material You & Titan Obsidian styles), and Display-0 native constrained upper app viewport for non-rooted Android phones, live-verified on Samsung Galaxy S24 Ultra (Android 17 / One UI 9.0).
+BlackBerry / Unihertz Titan 2 style keyboard-first Home Launcher, **kernel-level `/dev/uhid` Virtual Physical Keyboard** (driving real Gboard / Fcitx5 / Rime hardware-keyboard Chinese input), Gboard Material You lower deck, and Display-0 native `mode=6` constrained upper app viewport for non-rooted Android phones — live-verified on Samsung Galaxy S24 Ultra (Android 17 / One UI 9.0).
 
-## Implemented in v0.3.0
+## Implemented in v0.4.0
 
-- **Keyboard-First Home Launcher (`KeyDeckHomeActivity`)**:
+- **True Physical Keyboard Emulation (`UhidKeyboard` + `HidKeyMap`, `/dev/uhid`, `uid=2000`)**:
+  - Registers a real Linux kernel HID Bluetooth keyboard (`KEYBOARD | ALPHAKEY | EXTERNAL`) with `show_ime_with_hard_keyboard=0`.
+  - Real **Gboard / Fcitx5 / Rime** automatically enters Android's native physical-keyboard mode: no full-height software keyboard pop-up, only the slim floating Chinese (Xiaohe Shuangpin / Pinyin) candidate bar right above the `Q–P` row, with full `1–5` candidate pick, `Space` commit, `中/EN` (`Shift+Space`) language toggle, and native `Ctrl+C/V/X/A/Z/L`, `Esc`, `Tab`, and arrow keys.
+- **Multi-Resume Focus Fix & Smooth App Scrolling (YouTube / Chrome / WeChat / Termux)**:
+  - Fixed Android 10+ Multi-Resume focus tracking in `KeyDeckHomeActivity` (`onTopResumedActivityChanged` + `onWindowFocusChanged`) so keyboard-deck scrolling works seamlessly across YouTube, Chrome, X, WeChat, and Termux.
+- **Keyboard-First Home Launcher (`KeyDeckHomeActivity` + `HomeViews`)**:
   - Registers as a full Android `HOME` launcher (`SET_HOME` / `RESTORE_HOME` via `uid=2000` `MANAGE_ROLE_HOLDERS`, preserving the original launcher such as Niagara for one-tap restore).
   - Pure `#000000` OLED upper viewport strictly aligned above `splitY`, featuring clock/date/battery header, 4-column pinned favorites grid with A–Z speed-key badges, and scrollable all-apps index.
   - **Zero-latency Spotlight Type-to-Launch (`HomeBridge`)**: Tap any letter directly on the lower keyboard deck (no IME popup, 0ms latency) with prefix, initials, package, and Chinese/English alias matching (`wx` -> WeChat, `tm` -> Termux, `gpt` -> ChatGPT, etc.); navigate with arrow keys and launch immediately with `Enter`; swipe the keyboard deck to scroll all apps.

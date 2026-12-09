@@ -197,16 +197,32 @@ public final class MainActivity extends Activity {
             });
         }
 
-        // Card 3: Titan 2 Interactions
-        LinearLayout titanCard = makeCard(root, "TITAN 2 INTERACTIONS");
+        // Card 3: Titan 2 & Physical Keyboard Interactions
+        LinearLayout titanCard = makeCard(root, "PHYSICAL KEYBOARD & TITAN 2");
+        makeToggle(titanCard, "Physical Keyboard Mode (UHID + Gboard/Fcitx5)",
+            KeyDeckConfig.isPhysicalKeyboardMode(this), c -> {
+                KeyDeckConfig.setPhysicalKeyboardMode(this, c);
+                daemonClient.setPhysicalMode(c, r -> runOnUiThread(this::refreshStatus));
+                if (c) {
+                    daemonClient.restoreIme(r -> runOnUiThread(this::refreshStatus));
+                } else {
+                    daemonClient.setIme(KeyDeckConfig.IME_ID, r -> runOnUiThread(this::refreshStatus));
+                }
+                sendBroadcast(new Intent(DeckOverlayService.ACTION_RELOAD_CONFIG).setPackage(getPackageName()));
+            });
         makeToggle(titanCard, "Scroll Assistant (Swipe keys to scroll)", KeyDeckConfig.isScrollAssistantEnabled(this),
             c -> KeyDeckConfig.setScrollAssistantEnabled(this, c));
         makeToggle(titanCard, "Cursor Assistant (Slide Spacebar)", KeyDeckConfig.isCursorAssistantEnabled(this),
             c -> KeyDeckConfig.setCursorAssistantEnabled(this, c));
         makeToggle(titanCard, "Haptic Mechanical Ticks", KeyDeckConfig.isHapticsEnabled(this),
             c -> KeyDeckConfig.setHapticsEnabled(this, c));
-        makeToggle(titanCard, "A-Z Long-Press App Shortcuts", KeyDeckConfig.isLetterShortcutsEnabled(this),
+        makeToggle(titanCard, "A-Z Long-Press Shortcuts (Home)", KeyDeckConfig.isLetterShortcutsEnabled(this),
             c -> KeyDeckConfig.setLetterShortcutsEnabled(this, c));
+        makeToggle(titanCard, "A-Z Long-Press Inside Apps (off = 1-0 digits)", KeyDeckConfig.isShortcutsInAppsEnabled(this),
+            c -> {
+                KeyDeckConfig.setShortcutsInAppsEnabled(this, c);
+                sendBroadcast(new Intent(DeckOverlayService.ACTION_RELOAD_CONFIG).setPackage(getPackageName()));
+            });
 
         // Card 4: Quick Launch Test Apps
         LinearLayout launchCard = makeCard(root, "TEST IN REAL APPS (MODE=6)");

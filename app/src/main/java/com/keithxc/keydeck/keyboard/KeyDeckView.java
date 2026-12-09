@@ -11,6 +11,7 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import com.keithxc.keydeck.core.KeyDeckConfig;
+import com.keithxc.keydeck.home.HomeBridge;
 import com.keithxc.keydeck.keyboard.KeyDeckRenderer.KeyBox;
 import com.keithxc.keydeck.keyboard.KeyDeckRenderer.RenderState;
 import java.util.ArrayList;
@@ -40,8 +41,8 @@ public final class KeyDeckView extends View {
     private static final int LONG_PRESS_MS = 400;
     private static final int DEL_REPEAT_START_MS = 340;
     private static final int DEL_REPEAT_INTERVAL_MS = 52;
-    private static final float SCROLL_SENSITIVITY = 0.018f;
-    private static final float FLING_DECAY = 0.88f;
+    private static final float SCROLL_SENSITIVITY = 0.026f;
+    private static final float FLING_DECAY = 0.89f;
 
     private final Listener listener;
     private final KeyDeckRenderer renderer = new KeyDeckRenderer();
@@ -295,11 +296,16 @@ public final class KeyDeckView extends View {
         }
 
         // 2. Keyboard surface swipe -> Titan 2 Capacitive Scroll Assistant
-        boolean allowSingleScroll = KeyDeckConfig.isScrollAssistantEnabled(getContext())
-            && (state.mode == Mode.RESTING || state.padMode)
+        // Works in RESTING (any direction > 34px), PAD lock, AND TYPING (vertical swipe > 48px)
+        boolean scrollEnabled = KeyDeckConfig.isScrollAssistantEnabled(getContext())
             && (state.pressedBox == null || !state.pressedBox.isUtility);
-        if (!state.cursorDragging && !state.trackpadDragging && allowSingleScroll) {
-            if (Math.hypot(dxTotal, dyTotal) > 36f) {
+        if (!state.cursorDragging && !state.trackpadDragging && scrollEnabled) {
+            boolean restingTrigger = (state.mode == Mode.RESTING || state.padMode)
+                && Math.hypot(dxTotal, dyTotal) > 42f;
+            boolean typingVerticalTrigger = (state.mode == Mode.TYPING)
+                && Math.abs(dyTotal) > 48f
+                && Math.abs(dyTotal) > Math.abs(dxTotal) * 1.15f;
+            if (restingTrigger || typingVerticalTrigger) {
                 cancelTimers();
                 state.pressedBox = null;
                 state.trackpadDragging = true;
@@ -338,8 +344,10 @@ public final class KeyDeckView extends View {
 
         if (def.kind == KeyModel.Kind.CHAR && !state.symMode && def.label.length() == 1) {
             char ch = def.label.charAt(0);
-            if (state.mode == Mode.RESTING && KeyDeckConfig.isLetterShortcutsEnabled(getContext())
-                && Character.isLetter(ch)) {
+            boolean allowAppLaunch = state.mode == Mode.RESTING
+                && KeyDeckConfig.isLetterShortcutsEnabled(getContext())
+                && (HomeBridge.isHomeActive() || KeyDeckConfig.isShortcutsInAppsEnabled(getContext()));
+            if (allowAppLaunch && Character.isLetter(ch)) {
                 KeyDeckConfig.ShortcutEntry sc = KeyDeckConfig.getShortcut(ch);
                 if (sc != null) {
                     triggerHaptic(HapticFeedbackConstants.LONG_PRESS);
@@ -386,6 +394,10 @@ public final class KeyDeckView extends View {
                 state.padMode = !state.padMode;
                 showBanner(state.padMode ? "TRACKPAD LOCKED" : "TRACKPAD NORMAL");
                 invalidate();
+                return;
+            case LANG_SWITCH:
+                showBanner("SWITCHING LANGUAGE");
+                listener.onSwitchIme();
                 return;
             case FULL_TOGGLE:
                 listener.onToggleFullscreen();

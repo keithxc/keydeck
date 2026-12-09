@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Rect;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Bundle;
@@ -19,7 +18,6 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -36,19 +34,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * BlackBerry / Unihertz Titan 2 keyboard-first Home Launcher for KeyDeck (v0.3.0).
- * Occupies strictly the upper viewport above the permanent lower keyboard deck; supports
- * instant type-to-search, arrow/Enter navigation, A-Z speed launch, and keyboard-surface scroll.
+ * BlackBerry / Unihertz Titan 2 keyboard-first Home Launcher for KeyDeck (v0.4.0).
+ * Tracks Android Multi-Resume top-resumed focus cleanly via onTopResumedActivityChanged
+ * so HomeBridge never intercepts gestures or keystrokes while another mode=6 app is active.
  */
 public final class KeyDeckHomeActivity extends Activity implements HomeBridge.HomeReceiver {
-    private static final int BG_OLED = 0xFF000000;
-    private static final int SURFACE = 0xFF141414;
-    private static final int SURFACE_SEL = 0xFF1A3533;
-    private static final int BORDER = 0xFF262626;
-    private static final int TEAL = 0xFF80CBC4;
-    private static final int TEXT_MAIN = 0xFFF1F3F4;
-    private static final int TEXT_SUB = 0xFF8E949B;
-
     private final AppIndex appIndex = new AppIndex();
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -69,6 +59,7 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     private List<AppItem> currentItems = new ArrayList<>();
     private final List<View> selectableViews = new ArrayList<>();
     private boolean indexLoaded = false;
+    private boolean topResumed = false;
 
     private final Runnable clockTicker = new Runnable() {
         @Override
@@ -81,8 +72,8 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(BG_OLED);
-        getWindow().setNavigationBarColor(BG_OLED);
+        getWindow().setStatusBarColor(HomeViews.BG_OLED);
+        getWindow().setNavigationBarColor(HomeViews.BG_OLED);
         setContentView(buildLayout());
         reloadAppsAsync();
     }
@@ -94,7 +85,6 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         updateClockAndBattery();
         handler.removeCallbacks(clockTicker);
         handler.post(clockTicker);
-        HomeBridge.attach(this);
 
         if (KeyDeckConfig.isEnabled(this) && Settings.canDrawOverlays(this)) {
             startForegroundService(new Intent(this, DeckOverlayService.class).setAction(DeckOverlayService.ACTION_START));
@@ -102,7 +92,29 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     }
 
     @Override
+    public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
+        super.onTopResumedActivityChanged(isTopResumedActivity);
+        topResumed = isTopResumedActivity;
+        if (isTopResumedActivity) {
+            HomeBridge.attach(this);
+        } else {
+            HomeBridge.detach(this);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && topResumed) {
+            HomeBridge.attach(this);
+        } else if (!hasFocus) {
+            HomeBridge.detach(this);
+        }
+    }
+
+    @Override
     protected void onPause() {
+        topResumed = false;
         handler.removeCallbacks(clockTicker);
         HomeBridge.detach(this);
         super.onPause();
@@ -111,7 +123,6 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        // Pressing HOME while already on Home clears search and scrolls back to top
         if (!query.isEmpty()) {
             query = "";
             selectedIndex = 0;
@@ -138,7 +149,7 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     private View buildLayout() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG_OLED);
+        root.setBackgroundColor(HomeViews.BG_OLED);
 
         viewportContainer = new LinearLayout(this);
         viewportContainer.setOrientation(LinearLayout.VERTICAL);
@@ -147,7 +158,6 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
             ViewGroup.LayoutParams.MATCH_PARENT, KeyDeckConfig.computeSplitY(this, KeyDeckConfig.DEFAULT_DISPLAY_HEIGHT)
         ));
 
-        // Top Header: Clock + Date/Battery + Settings button
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -156,36 +166,33 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         LinearLayout timeCol = new LinearLayout(this);
         timeCol.setOrientation(LinearLayout.VERTICAL);
         clockView = new TextView(this);
-        clockView.setTextColor(TEXT_MAIN);
+        clockView.setTextColor(HomeViews.TEXT_MAIN);
         clockView.setTextSize(34f);
         clockView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         timeCol.addView(clockView);
 
         dateBatteryView = new TextView(this);
-        dateBatteryView.setTextColor(TEXT_SUB);
+        dateBatteryView.setTextColor(HomeViews.TEXT_SUB);
         dateBatteryView.setTextSize(12f);
         dateBatteryView.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
         timeCol.addView(dateBatteryView);
-
         header.addView(timeCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView reloadBtn = makeHeaderIconBtn("↻", v -> reloadAppsAsync());
+        TextView reloadBtn = HomeViews.makeHeaderIconBtn(this, "↻", v -> reloadAppsAsync());
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(96, 96);
         rlp.rightMargin = 14;
         header.addView(reloadBtn, rlp);
 
-        TextView settingsBtn = makeHeaderIconBtn("⚙", v ->
+        TextView settingsBtn = HomeViews.makeHeaderIconBtn(this, "⚙", v ->
             startActivity(new Intent(this, MainActivity.class)));
         header.addView(settingsBtn, new LinearLayout.LayoutParams(96, 96));
-
         viewportContainer.addView(header);
 
-        // Spotlight Search Bar
         searchBar = new LinearLayout(this);
         searchBar.setOrientation(LinearLayout.HORIZONTAL);
         searchBar.setGravity(Gravity.CENTER_VERTICAL);
         searchBar.setPadding(28, 22, 24, 22);
-        searchBar.setBackground(makeRoundedBg(SURFACE, BORDER, 28f));
+        searchBar.setBackground(HomeViews.makeRoundedBg(HomeViews.SURFACE, HomeViews.BORDER, 28f));
 
         searchTextView = new TextView(this);
         searchTextView.setTextSize(15f);
@@ -196,7 +203,7 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         searchMetaView = new TextView(this);
         searchMetaView.setTextSize(12f);
         searchMetaView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        searchMetaView.setTextColor(TEAL);
+        searchMetaView.setTextColor(HomeViews.TEAL);
         searchMetaView.setPadding(16, 0, 4, 0);
         searchMetaView.setOnClickListener(v -> onHomeClear());
         searchBar.addView(searchMetaView);
@@ -207,7 +214,6 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         sblp.bottomMargin = 20;
         viewportContainer.addView(searchBar, sblp);
 
-        // Scrollable Upper Viewport App List / Grid
         appScroll = new ScrollView(this);
         appScroll.setVerticalScrollBarEnabled(false);
         contentContainer = new LinearLayout(this);
@@ -247,7 +253,8 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
         int pct = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
         String bat = pct >= 0 ? ("  ·  " + pct + "%") : "";
-        dateBatteryView.setText(dateFmt.format(now).toUpperCase(Locale.US) + bat + "  ·  KEYDECK");
+        String modeTag = KeyDeckConfig.isPhysicalKeyboardMode(this) ? "HID" : "IME";
+        dateBatteryView.setText(dateFmt.format(now).toUpperCase(Locale.US) + bat + "  ·  KEYDECK " + modeTag);
     }
 
     private void reloadAppsAsync() {
@@ -282,11 +289,11 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         updateSearchBarUi(all.size());
 
         if (!pinned.isEmpty()) {
-            addSectionLabel("PINNED  ·  HOLD A-Z OR ARROWS + ENTER");
+            contentContainer.addView(HomeViews.makeSectionLabel(this, "PINNED  ·  HOLD A-Z OR ARROWS + ENTER"));
             renderIconGrid(pinned, 0);
         }
 
-        addSectionLabel("ALL APPS (" + all.size() + ")  ·  SWIPE KEYBOARD TO SCROLL");
+        contentContainer.addView(HomeViews.makeSectionLabel(this, "ALL APPS (" + all.size() + ")  ·  SWIPE KEYBOARD TO SCROLL"));
         renderCompactList(all, pinned.size());
     }
 
@@ -297,22 +304,10 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         updateSearchBarUi(matches.size());
 
         if (matches.isEmpty()) {
-            LinearLayout webRow = new LinearLayout(this);
-            webRow.setOrientation(LinearLayout.HORIZONTAL);
-            webRow.setGravity(Gravity.CENTER_VERTICAL);
-            webRow.setPadding(28, 28, 28, 28);
-            webRow.setBackground(makeRoundedBg(SURFACE_SEL, TEAL, 24f));
-            TextView tv = new TextView(this);
-            tv.setText("Search Google for \"" + query + "\"   ⏎");
-            tv.setTextColor(TEXT_MAIN);
-            tv.setTextSize(15f);
-            webRow.addView(tv);
-            webRow.setOnClickListener(v -> launchWebSearch(query));
-            contentContainer.addView(webRow);
+            contentContainer.addView(HomeViews.makeWebSearchRow(this, query, v -> launchWebSearch(query)));
             return;
         }
-
-        addSectionLabel("MATCHES (" + matches.size() + ")  ·  ENTER TO LAUNCH");
+        contentContainer.addView(HomeViews.makeSectionLabel(this, "MATCHES (" + matches.size() + ")  ·  ENTER TO LAUNCH"));
         renderCompactList(matches, 0);
     }
 
@@ -329,28 +324,31 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
                 rlp.bottomMargin = 14;
                 contentContainer.addView(row, rlp);
             }
+            AppItem item = items.get(i);
             int globalIdx = baseIndex + i;
-            View cell = makeGridCell(items.get(i), globalIdx == selectedIndex);
+            View cell = HomeViews.makeGridCell(
+                this, item, appIndex.ensureIcon(this, item), globalIdx == selectedIndex, v -> launchApp(item)
+            );
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             clp.leftMargin = (i % cols == 0) ? 0 : 7;
             clp.rightMargin = (i % cols == cols - 1) ? 0 : 7;
             row.addView(cell, clp);
             selectableViews.add(cell);
         }
-        // Pad incomplete final row
         if (row != null && items.size() % cols != 0) {
-            int rem = cols - (items.size() % cols);
-            for (int j = 0; j < rem; j++) {
-                View spacer = new View(this);
-                row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            for (int j = 0; j < cols - (items.size() % cols); j++) {
+                row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
             }
         }
     }
 
     private void renderCompactList(List<AppItem> items, int baseIndex) {
         for (int i = 0; i < items.size(); i++) {
+            AppItem item = items.get(i);
             int globalIdx = baseIndex + i;
-            View rowView = makeListRow(items.get(i), globalIdx == selectedIndex);
+            View rowView = HomeViews.makeListRow(
+                this, item, appIndex.ensureIcon(this, item), globalIdx == selectedIndex, v -> launchApp(item)
+            );
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             );
@@ -360,112 +358,24 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         }
     }
 
-    private View makeGridCell(AppItem item, boolean selected) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(10, 16, 10, 14);
-        card.setBackground(makeRoundedBg(selected ? SURFACE_SEL : SURFACE, selected ? TEAL : BORDER, 22f));
-
-        // Top shortcut badge + icon
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER);
-
-        ImageView iv = new ImageView(this);
-        if (item.icon != null) iv.setImageDrawable(item.icon);
-        topRow.addView(iv, new LinearLayout.LayoutParams(104, 104));
-        card.addView(topRow);
-
-        TextView label = new TextView(this);
-        String prefix = item.shortcutLetter != 0 ? ("[" + item.shortcutLetter + "] ") : "";
-        label.setText(prefix + item.label);
-        label.setTextColor(selected ? TEAL : TEXT_MAIN);
-        label.setTextSize(11.5f);
-        label.setSingleLine(true);
-        label.setEllipsize(TextUtils.TruncateAt.END);
-        label.setGravity(Gravity.CENTER);
-        label.setPadding(0, 10, 0, 0);
-        card.addView(label);
-
-        card.setOnClickListener(v -> launchApp(item));
-        return card;
-    }
-
-    private View makeListRow(AppItem item, boolean selected) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(20, 16, 22, 16);
-        row.setBackground(makeRoundedBg(selected ? SURFACE_SEL : SURFACE, selected ? TEAL : BORDER, 20f));
-
-        ImageView iv = new ImageView(this);
-        android.graphics.drawable.Drawable d = appIndex.ensureIcon(this, item);
-        if (d != null) iv.setImageDrawable(d);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(82, 82);
-        ilp.rightMargin = 22;
-        row.addView(iv, ilp);
-
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        TextView name = new TextView(this);
-        name.setText(item.label);
-        name.setTextColor(TEXT_MAIN);
-        name.setTextSize(15f);
-        name.setSingleLine(true);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(name);
-
-        TextView sub = new TextView(this);
-        String sc = item.shortcutLetter != 0 ? ("Hold [" + item.shortcutLetter + "]  ·  ") : "";
-        sub.setText(sc + item.packageName);
-        sub.setTextColor(TEXT_SUB);
-        sub.setTextSize(11f);
-        sub.setSingleLine(true);
-        sub.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(sub);
-
-        row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        if (selected) {
-            TextView enterTag = new TextView(this);
-            enterTag.setText("⏎");
-            enterTag.setTextColor(TEAL);
-            enterTag.setTextSize(18f);
-            enterTag.setTypeface(Typeface.DEFAULT_BOLD);
-            row.addView(enterTag);
-        }
-
-        row.setOnClickListener(v -> launchApp(item));
-        return row;
-    }
-
-    private void addSectionLabel(String title) {
-        TextView tv = new TextView(this);
-        tv.setText(title);
-        tv.setTextColor(TEXT_SUB);
-        tv.setTextSize(11f);
-        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        tv.setPadding(6, 12, 6, 12);
-        contentContainer.addView(tv);
-    }
-
     private void updateSearchBarUi(int count) {
         boolean typing = !query.isEmpty();
-        searchBar.setBackground(makeRoundedBg(SURFACE, typing ? TEAL : BORDER, 28f));
+        searchBar.setBackground(HomeViews.makeRoundedBg(HomeViews.SURFACE, typing ? HomeViews.TEAL : HomeViews.BORDER, 28f));
         if (typing) {
             searchTextView.setText(query + "▏");
-            searchTextView.setTextColor(TEXT_MAIN);
+            searchTextView.setTextColor(HomeViews.TEXT_MAIN);
             searchMetaView.setText(count + "  ✕");
         } else {
             searchTextView.setText("Type to launch apps  ·  Hold A-Z");
-            searchTextView.setTextColor(TEXT_SUB);
+            searchTextView.setTextColor(HomeViews.TEXT_SUB);
             searchMetaView.setText(count > 0 ? (count + " APPS") : "");
         }
     }
 
     private void launchApp(AppItem item) {
         try {
+            topResumed = false;
+            HomeBridge.detach(this);
             Intent launch = new Intent(Intent.ACTION_MAIN);
             launch.addCategory(Intent.CATEGORY_LAUNCHER);
             launch.setComponent(item.component);
@@ -480,6 +390,8 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
 
     private void launchWebSearch(String q) {
         try {
+            topResumed = false;
+            HomeBridge.detach(this);
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q)));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
@@ -491,11 +403,7 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     }
 
     private void clampSelection() {
-        if (currentItems.isEmpty()) {
-            selectedIndex = 0;
-        } else {
-            selectedIndex = Math.max(0, Math.min(currentItems.size() - 1, selectedIndex));
-        }
+        selectedIndex = currentItems.isEmpty() ? 0 : Math.max(0, Math.min(currentItems.size() - 1, selectedIndex));
     }
 
     private void scrollSelectedIntoView() {
@@ -503,14 +411,10 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
             View target = selectableViews.get(selectedIndex);
             int top = target.getTop();
             View parent = (View) target.getParent();
-            if (parent != null && parent != contentContainer) {
-                top += parent.getTop();
-            }
+            if (parent != null && parent != contentContainer) top += parent.getTop();
             appScroll.smoothScrollTo(0, Math.max(0, top - 140));
         }
     }
-
-    // --- HomeBridge.HomeReceiver (direct zero-latency input from lower KeyDeck deck) ---
 
     @Override
     public void onHomeChar(String text) {
@@ -542,17 +446,14 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     public void onHomeArrow(int keyCode) {
         if (currentItems.isEmpty()) return;
         int pinnedCount = query.isEmpty() ? appIndex.getPinnedApps().size() : 0;
-        int step = 1;
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
             selectedIndex = Math.max(0, selectedIndex - 1);
         } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             selectedIndex = Math.min(currentItems.size() - 1, selectedIndex + 1);
         } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            step = (selectedIndex < pinnedCount) ? 4 : 1;
-            selectedIndex = Math.max(0, selectedIndex - step);
+            selectedIndex = Math.max(0, selectedIndex - (selectedIndex < pinnedCount ? 4 : 1));
         } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-            step = (selectedIndex < pinnedCount) ? 4 : 1;
-            selectedIndex = Math.min(currentItems.size() - 1, selectedIndex + step);
+            selectedIndex = Math.min(currentItems.size() - 1, selectedIndex + (selectedIndex < pinnedCount ? 4 : 1));
         }
         renderContent();
         scrollSelectedIntoView();
@@ -569,27 +470,6 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
 
     @Override
     public void onHomeScroll(float vDelta) {
-        // vDelta < 0 means thumb moved UP -> scroll content DOWN (positive scrollBy dy)
-        int dy = Math.round(-vDelta * 130f);
-        appScroll.scrollBy(0, dy);
-    }
-
-    private TextView makeHeaderIconBtn(String icon, View.OnClickListener click) {
-        TextView tv = new TextView(this);
-        tv.setText(icon);
-        tv.setTextColor(TEXT_MAIN);
-        tv.setTextSize(19f);
-        tv.setGravity(Gravity.CENTER);
-        tv.setBackground(makeRoundedBg(SURFACE, BORDER, 48f));
-        tv.setOnClickListener(click);
-        return tv;
-    }
-
-    private static GradientDrawable makeRoundedBg(int fill, int stroke, float radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(fill);
-        d.setCornerRadius(radius);
-        d.setStroke(2, stroke);
-        return d;
+        appScroll.scrollBy(0, Math.round(-vDelta * 130f));
     }
 }

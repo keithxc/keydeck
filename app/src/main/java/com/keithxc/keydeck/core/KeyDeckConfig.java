@@ -10,7 +10,7 @@ import java.util.Map;
  * Shared configuration, geometry defaults, and Unihertz Titan 2 style A-Z shortcut bindings.
  */
 public final class KeyDeckConfig {
-    public static final String VERSION = "0.3.0";
+    public static final String VERSION = "0.4.0";
     public static final String PREFS_NAME = "keydeck_prefs";
     public static final String DAEMON_HOST = "127.0.0.1";
     public static final int DAEMON_PORT = 42917;
@@ -22,6 +22,8 @@ public final class KeyDeckConfig {
     public static final String KEY_CURSOR_ASSISTANT = "cursor_assistant";
     public static final String KEY_HAPTICS = "haptics";
     public static final String KEY_LETTER_SHORTCUTS = "letter_shortcuts";
+    public static final String KEY_SHORTCUTS_IN_APPS = "shortcuts_in_apps";
+    public static final String KEY_PHYSICAL_KBD_MODE = "physical_kbd_mode";
     public static final String KEY_FULLSCREEN_OVERRIDE = "fullscreen_override";
     public static final String KEY_STYLE = "keyboard_style";
 
@@ -140,6 +142,22 @@ public final class KeyDeckConfig {
 
     public static void setLetterShortcutsEnabled(Context context, boolean enabled) {
         prefs(context).edit().putBoolean(KEY_LETTER_SHORTCUTS, enabled).apply();
+    }
+
+    public static boolean isShortcutsInAppsEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_SHORTCUTS_IN_APPS, false);
+    }
+
+    public static void setShortcutsInAppsEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_SHORTCUTS_IN_APPS, enabled).apply();
+    }
+
+    public static boolean isPhysicalKeyboardMode(Context context) {
+        return prefs(context).getBoolean(KEY_PHYSICAL_KBD_MODE, true);
+    }
+
+    public static void setPhysicalKeyboardMode(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_PHYSICAL_KBD_MODE, enabled).apply();
     }
 
     public static String getStyle(Context context) {
