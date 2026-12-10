@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Fast installed-application index with native ICU Chinese Pinyin sorting, A-Z Niagara buckets,
@@ -67,6 +68,18 @@ public final class AppIndex {
         }
     }
 
+    static final String PINYIN_TRANSFORM = "Han-Latin; Latin-ASCII";
+    private final Function<String, String> latinizer;
+
+    public AppIndex() { this(AppIndex::toLatinSortKey); }
+
+    AppIndex(Function<String, String> latinizer) { this.latinizer = latinizer; }
+
+    AppItem createItem(String label, String pkg, ComponentName component, Drawable icon, char shortcut) {
+        return new AppItem(label, pkg, component, icon, shortcut,
+            ALIAS_MAP.getOrDefault(pkg, ""), latinizer.apply(label));
+    }
+
     private static final Map<String, String> ALIAS_MAP = new HashMap<>();
     private static volatile Transliterator hanTransliterator;
     private static volatile boolean transliteratorTried = false;
@@ -75,7 +88,7 @@ public final class AppIndex {
         ALIAS_MAP.put("com.tencent.mm", "wx weixin wechat 微信");
         ALIAS_MAP.put("com.eg.android.AlipayGphone", "zfb alipay 支付宝");
         ALIAS_MAP.put("com.android.chrome", "chrome browser liulanqi 浏览器");
-        ALIAS_MAP.put("com.termux", "termux terminal shell zsh ssh 终端");
+        ALIAS_MAP.put("com.termux", "tm termux terminal shell zsh ssh 终端");
         ALIAS_MAP.put("com.twitter.android", "x twitter tuite 推特");
         ALIAS_MAP.put("com.reddit.frontpage", "reddit");
         ALIAS_MAP.put("com.android.settings", "settings shezhi sheiding 设置 設定");
@@ -120,7 +133,6 @@ public final class AppIndex {
         }
 
         List<AppItem> loaded = new ArrayList<>();
-        Map<String, AppItem> byPackage = new HashMap<>();
         Set<String> seenComp = new HashSet<>();
 
         for (ResolveInfo ri : resolved) {
@@ -140,15 +152,17 @@ public final class AppIndex {
                 } catch (Throwable ignored) {
                 }
             }
-            String aliases = ALIAS_MAP.containsKey(pkg) ? ALIAS_MAP.get(pkg) : "";
-            String latinized = toLatinSortKey(label);
-            AppItem item = new AppItem(label, pkg, new ComponentName(pkg, cls), icon, sc, aliases, latinized);
+            AppItem item = createItem(label, pkg, new ComponentName(pkg, cls), icon, sc);
             loaded.add(item);
-            if (!byPackage.containsKey(pkg)) {
-                byPackage.put(pkg, item);
-            }
         }
 
+        replaceApps(loaded, pinnedOrder);
+    }
+
+    synchronized void replaceApps(List<AppItem> items, List<String> pinnedOrder) {
+        List<AppItem> loaded = new ArrayList<>(items);
+        Map<String, AppItem> byPackage = new HashMap<>();
+        for (AppItem item : loaded) byPackage.putIfAbsent(item.packageName, item);
         Collections.sort(loaded, (a, b) -> {
             int sa = a.sectionChar == SECTION_OTHER ? 0 : a.sectionChar;
             int sb = b.sectionChar == SECTION_OTHER ? 0 : b.sectionChar;
@@ -302,18 +316,20 @@ public final class AppIndex {
         Transliterator tr = getHanTransliterator();
         if (tr != null) {
             try {
-                return tr.transliterate(label).toLowerCase(Locale.ROOT);
+                synchronized (tr) {
+                    return tr.transliterate(label).toLowerCase(Locale.ROOT);
+                }
             } catch (Throwable ignored) {
             }
         }
         return label.toLowerCase(Locale.ROOT);
     }
 
-    private static Transliterator getHanTransliterator() {
+    private static synchronized Transliterator getHanTransliterator() {
         if (!transliteratorTried) {
             transliteratorTried = true;
             try {
-                hanTransliterator = Transliterator.getInstance("Han-Latin; Latin-ASCII");
+                hanTransliterator = Transliterator.getInstance(PINYIN_TRANSFORM);
             } catch (Throwable ignored) {
                 hanTransliterator = null;
             }
@@ -351,12 +367,13 @@ public final class AppIndex {
     private static String extractInitials(String s) {
         StringBuilder sb = new StringBuilder();
         boolean takeNext = true;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
+        for (int i = 0; i < s.length();) {
+            int c = s.codePointAt(i);
+            i += Character.charCount(c);
             if (Character.isWhitespace(c) || c == '-' || c == '_' || c == '.') {
                 takeNext = true;
             } else if (takeNext) {
-                sb.append(c);
+                sb.appendCodePoint(c);
                 takeNext = false;
             }
         }

@@ -38,6 +38,15 @@ All build outputs resolve under the external shared build root via `../tools/bui
 ./scripts/stop-keydeck.sh
 ```
 
+## Host JVM Tests
+
+Run `./scripts/test-jvm.sh` with JDK 11+, Python 3 and an Android SDK platform.
+Set `ANDROID_SDK_ROOT` if your SDK is outside `/Volumes/mm4_2t/data/android/sdk`.
+The runner compiles the app and runs every `*Test.java` in `app/src/test/java` with
+JUnit 4. On the first run it downloads JUnit, Hamcrest and ICU4J from Maven Central
+and verifies their SHA-256 hashes. The shared build resolver places the dependency
+cache, fresh class files and test log under the external `sprint-dec12` task directory.
+
 ## Verified Feasibility Summary
 
 Empirical ADB / `uid=2000` (Shizuku-equivalent) verification on **Samsung Galaxy S24 Ultra (`SM-S9280`, Android 17 / SDK 37, One UI 9.0, locked bootloader, non-rooted)** confirmed that a true non-occluding upper-viewport + fixed lower-keyboard architecture is **fully achievable without root**.

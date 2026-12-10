@@ -256,47 +256,63 @@ public final class KeyDeckConfig {
     }
 
     public static String getEffectiveAllowlistCsv(Context context) {
+        return effectiveAllowlistCsv(prefs(context).getString(KEY_USER_ALLOWLIST, ""),
+            prefs(context).getString(KEY_USER_FORCE_DECK, ""));
+    }
+
+    public static String effectiveAllowlistCsv(String userAllowlist, String userForceDeck) {
         java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
         addCsv(set, DEFAULT_ALLOWLIST_CSV);
-        addCsv(set, prefs(context).getString(KEY_USER_ALLOWLIST, ""));
+        addCsv(set, userAllowlist);
         java.util.Set<String> removed = new java.util.HashSet<>();
-        addCsv(removed, prefs(context).getString(KEY_USER_FORCE_DECK, ""));
+        addCsv(removed, userForceDeck);
         set.removeAll(removed);
         return joinCsv(set);
     }
 
+    public static final class AllowlistEdit {
+        public final String userAllowlist, userForceDeck;
+        public final boolean allowlisted;
+
+        private AllowlistEdit(String userAllowlist, String userForceDeck, boolean allowlisted) {
+            this.userAllowlist = userAllowlist;
+            this.userForceDeck = userForceDeck;
+            this.allowlisted = allowlisted;
+        }
+    }
+
     public static boolean togglePersistentAllowlist(Context context, String pkg) {
         if (pkg == null || pkg.trim().isEmpty()) return false;
-        String clean = pkg.trim();
-        java.util.LinkedHashSet<String> userAllow = new java.util.LinkedHashSet<>();
-        addCsv(userAllow, prefs(context).getString(KEY_USER_ALLOWLIST, ""));
-        java.util.LinkedHashSet<String> userForce = new java.util.LinkedHashSet<>();
-        addCsv(userForce, prefs(context).getString(KEY_USER_FORCE_DECK, ""));
+        AllowlistEdit edit = toggleAllowlistCsv(prefs(context).getString(KEY_USER_ALLOWLIST, ""),
+            prefs(context).getString(KEY_USER_FORCE_DECK, ""), pkg);
+        prefs(context).edit()
+            .putString(KEY_USER_ALLOWLIST, edit.userAllowlist)
+            .putString(KEY_USER_FORCE_DECK, edit.userForceDeck)
+            .apply();
+        return edit.allowlisted;
+    }
 
+    public static AllowlistEdit toggleAllowlistCsv(String allowCsv, String forceCsv, String pkg) {
+        java.util.LinkedHashSet<String> userAllow = new java.util.LinkedHashSet<>();
+        addCsv(userAllow, allowCsv);
+        java.util.LinkedHashSet<String> userForce = new java.util.LinkedHashSet<>();
+        addCsv(userForce, forceCsv);
+        if (pkg == null || pkg.trim().isEmpty()) {
+            return new AllowlistEdit(joinCsv(userAllow), joinCsv(userForce), false);
+        }
+        String clean = pkg.trim();
         java.util.Set<String> defaults = new java.util.HashSet<>();
         addCsv(defaults, DEFAULT_ALLOWLIST_CSV);
-
         boolean currentlyAllowlisted = (defaults.contains(clean) || userAllow.contains(clean))
             && !userForce.contains(clean);
-        boolean nowAllowlisted;
         if (currentlyAllowlisted) {
             userAllow.remove(clean);
-            if (defaults.contains(clean)) {
-                userForce.add(clean);
-            }
-            nowAllowlisted = false;
+            if (defaults.contains(clean)) userForce.add(clean);
         } else {
             userForce.remove(clean);
-            if (!defaults.contains(clean)) {
-                userAllow.add(clean);
-            }
-            nowAllowlisted = true;
+            if (!defaults.contains(clean)) userAllow.add(clean);
         }
-        prefs(context).edit()
-            .putString(KEY_USER_ALLOWLIST, joinCsv(userAllow))
-            .putString(KEY_USER_FORCE_DECK, joinCsv(userForce))
-            .apply();
-        return nowAllowlisted;
+        return new AllowlistEdit(joinCsv(userAllow), joinCsv(userForce), !currentlyAllowlisted);
     }
 
     public static int getUserAllowlistCount(Context context) {

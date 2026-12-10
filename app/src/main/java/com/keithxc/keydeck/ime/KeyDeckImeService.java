@@ -39,10 +39,23 @@ public final class KeyDeckImeService extends InputMethodService implements KeyDe
 
     @Override
     public void onDestroy() {
+        if (imeView != null) imeView.cancelPendingInput();
         if (daemonClient != null) {
             daemonClient.close();
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onFinishInputView(boolean finishingInput) {
+        if (imeView != null) imeView.cancelPendingInput();
+        super.onFinishInputView(finishingInput);
+    }
+
+    @Override
+    public void onFinishInput() {
+        if (imeView != null) imeView.cancelPendingInput();
+        super.onFinishInput();
     }
 
     @Override
@@ -77,6 +90,7 @@ public final class KeyDeckImeService extends InputMethodService implements KeyDe
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
+        if (imeView != null) imeView.cancelPendingInput();
         rawTerminalMode = (info == null || info.inputType == InputType.TYPE_NULL);
         if (imeView != null) {
             WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -200,7 +214,7 @@ public final class KeyDeckImeService extends InputMethodService implements KeyDe
             KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE,
             InputDevice.SOURCE_KEYBOARD
         );
-        ic.sendKeyEvent(down);
-        ic.sendKeyEvent(up);
+        try { ic.sendKeyEvent(down); }
+        finally { ic.sendKeyEvent(up); }
     }
 }

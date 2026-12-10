@@ -12,7 +12,6 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -440,7 +439,7 @@ public final class KeyDeckHomeActivity extends Activity
             return;
         }
         if (query.isEmpty()) return;
-        query = query.substring(0, query.length() - 1);
+        query = HomeLogic.deleteLastCodePoint(query);
         selectedIndex = 0;
         renderContent();
     }
@@ -458,16 +457,8 @@ public final class KeyDeckHomeActivity extends Activity
     @Override
     public void onHomeArrow(int keyCode) {
         if (currentItems.isEmpty()) return;
-        int pinnedCount = query.isEmpty() ? appIndex.getPinnedApps().size() : 0;
-        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-            selectedIndex = Math.max(0, selectedIndex - 1);
-        } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-            selectedIndex = Math.min(currentItems.size() - 1, selectedIndex + 1);
-        } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            selectedIndex = Math.max(0, selectedIndex - (selectedIndex < pinnedCount ? 4 : 1));
-        } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-            selectedIndex = Math.min(currentItems.size() - 1, selectedIndex + (selectedIndex < pinnedCount ? 4 : 1));
-        }
+        int pinnedCount = query.isEmpty() && activeLetter == 0 ? appIndex.getPinnedApps().size() : 0;
+        selectedIndex = HomeLogic.moveSelection(selectedIndex, currentItems.size(), pinnedCount, keyCode);
         renderContent();
         scrollSelectedIntoView();
     }

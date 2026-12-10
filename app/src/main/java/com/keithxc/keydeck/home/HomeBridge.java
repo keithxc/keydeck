@@ -2,11 +2,9 @@ package com.keithxc.keydeck.home;
 
 import android.os.Handler;
 import android.os.Looper;
+import java.util.function.Consumer;
 
-/**
- * Zero-latency in-process event bridge between DeckOverlayService (Resting Keyboard Deck)
- * and KeyDeckHomeActivity when KeyDeck Home is the active foreground screen.
- */
+/** In-process event bridge; queued work belongs to one foreground receiver session. */
 public final class HomeBridge {
     public interface HomeReceiver {
         void onHomeChar(String text);
@@ -17,73 +15,66 @@ public final class HomeBridge {
         void onHomeScroll(float vDelta);
     }
 
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static volatile HomeReceiver activeReceiver = null;
-    private static volatile Runnable onHomeResumedCallback = null;
+    // Lazy initialization also keeps routing independent of an Android Looper on the host.
+    private static final class MainHandler {
+        static final Handler INSTANCE = new Handler(Looper.getMainLooper());
+    }
+    static Router router = new Router(task -> MainHandler.INSTANCE.post(task));
 
     private HomeBridge() {}
 
-    public static void attach(HomeReceiver receiver) {
-        activeReceiver = receiver;
-        Runnable cb = onHomeResumedCallback;
-        if (cb != null) {
-            MAIN.post(cb);
+    public static void attach(HomeReceiver receiver) { router.attach(receiver); }
+    public static void detach(HomeReceiver receiver) { router.detach(receiver); }
+    public static void setOnHomeResumedCallback(Runnable callback) { router.setCallback(callback); }
+    public static boolean isHomeActive() { return router.isActive(); }
+    public static boolean dispatchChar(String text) { return router.dispatch(r -> r.onHomeChar(text)); }
+    public static boolean dispatchDelete() { return router.dispatch(HomeReceiver::onHomeDelete); }
+    public static boolean dispatchClear() { return router.dispatch(HomeReceiver::onHomeClear); }
+    public static boolean dispatchArrow(int code) { return router.dispatch(r -> r.onHomeArrow(code)); }
+    public static boolean dispatchEnter() { return router.dispatch(HomeReceiver::onHomeEnter); }
+    public static boolean dispatchScroll(float delta) { return router.dispatch(r -> r.onHomeScroll(delta)); }
+
+    /** The production routing state, with only the scheduling boundary supplied by Android. */
+    static final class Router {
+        private final Consumer<Runnable> post;
+        private HomeReceiver receiver;
+        private Runnable callback;
+        private long session;
+
+        Router(Consumer<Runnable> post) { this.post = post; }
+
+        synchronized void attach(HomeReceiver next) {
+            if (receiver != next) session++;
+            receiver = next;
+            Runnable resumed = callback;
+            long attachedSession = session;
+            if (next != null && resumed != null) post.accept(() -> {
+                synchronized (Router.this) {
+                    if (session == attachedSession && receiver == next && callback == resumed) resumed.run();
+                }
+            });
         }
-    }
 
-    public static void detach(HomeReceiver receiver) {
-        if (activeReceiver == receiver) {
-            activeReceiver = null;
+        synchronized void detach(HomeReceiver previous) {
+            if (receiver == previous) {
+                receiver = null;
+                session++;
+            }
         }
-    }
 
-    public static void setOnHomeResumedCallback(Runnable callback) {
-        onHomeResumedCallback = callback;
-    }
+        synchronized void setCallback(Runnable next) { callback = next; }
+        synchronized boolean isActive() { return receiver != null; }
 
-    public static boolean isHomeActive() {
-        return activeReceiver != null;
-    }
-
-    public static boolean dispatchChar(String text) {
-        HomeReceiver r = activeReceiver;
-        if (r == null) return false;
-        MAIN.post(() -> r.onHomeChar(text));
-        return true;
-    }
-
-    public static boolean dispatchDelete() {
-        HomeReceiver r = activeReceiver;
-        if (r == null) return false;
-        MAIN.post(r::onHomeDelete);
-        return true;
-    }
-
-    public static boolean dispatchClear() {
-        HomeReceiver r = activeReceiver;
-        if (r == null) return false;
-        MAIN.post(r::onHomeClear);
-        return true;
-    }
-
-    public static boolean dispatchArrow(int keyCode) {
-        HomeReceiver r = activeReceiver;
-        if (r == null) return false;
-        MAIN.post(() -> r.onHomeArrow(keyCode));
-        return true;
-    }
-
-    public static boolean dispatchEnter() {
-        HomeReceiver r = activeReceiver;
-        if (r == null) return false;
-        MAIN.post(r::onHomeEnter);
-        return true;
-    }
-
-    public static boolean dispatchScroll(float vDelta) {
-        HomeReceiver r = activeReceiver;
-        if (r == null) return false;
-        MAIN.post(() -> r.onHomeScroll(vDelta));
-        return true;
+        synchronized boolean dispatch(Consumer<HomeReceiver> event) {
+            HomeReceiver target = receiver;
+            if (target == null) return false;
+            long eventSession = session;
+            post.accept(() -> {
+                synchronized (Router.this) {
+                    if (session == eventSession && receiver == target) event.accept(target);
+                }
+            });
+            return true;
+        }
     }
 }

@@ -6,6 +6,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import com.keithxc.keydeck.core.KeyDeckConfig;
+import com.keithxc.keydeck.core.KeyDeckGeometry;
 import com.keithxc.keydeck.home.HomeBridge;
 import java.util.List;
 
@@ -29,13 +30,9 @@ final class KeyDeckRenderer {
         }
     }
 
-    static final class RenderState {
+    static final class RenderState extends KeyboardInputController.State {
         KeyDeckView.Mode mode;
         boolean gboardStyle = true;
-        boolean shiftOn;
-        boolean capsLock;
-        boolean ctrlOn;
-        boolean altOn;
         boolean symMode;
         boolean padMode;
         boolean fullscreenActive;
@@ -156,7 +153,7 @@ final class KeyDeckRenderer {
                 canvas.drawRoundRect(r.left + 4f, r.top + 8f, r.right - 4f, r.bottom - 8f, rad, rad, keyPaint);
             }
             labelPaint.setTypeface(sansMedium);
-            labelPaint.setTextSize(Math.min(30f, r.height() * 0.36f));
+            labelPaint.setTextSize(KeyDeckGeometry.utilityTextSize(r.height()));
             labelPaint.setColor(active ? GB_TEAL_PILL : GB_TOOLBAR_TEXT);
             drawCenteredText(canvas, labelPaint, box.def.label, r.centerX(), r.centerY());
             return;
@@ -201,19 +198,19 @@ final class KeyDeckRenderer {
                 ? "KeyDeck HID · Swipe to Scroll"
                 : (st.mode == KeyDeckView.Mode.TYPING ? "KeyDeck" : "KeyDeck · Swipe to Scroll");
             labelPaint.setTypeface(sansRegular);
-            labelPaint.setTextSize(Math.min(28f, Math.min(kh * 0.28f, kw * 0.068f)));
+            labelPaint.setTextSize(KeyDeckGeometry.spaceTextSize(kw, kh));
             labelPaint.setColor(GB_TEXT_SUB);
         } else if (kind == KeyModel.Kind.ENTER) {
             labelPaint.setTypeface(sansBold);
-            labelPaint.setTextSize(Math.min(46f, kh * 0.42f));
+            labelPaint.setTextSize(KeyDeckGeometry.enterTextSize(kh));
             labelPaint.setColor(textColor);
         } else if (kind == KeyModel.Kind.SYM) {
             labelPaint.setTypeface(sansMedium);
-            labelPaint.setTextSize(Math.min(34f, kh * 0.34f));
+            labelPaint.setTextSize(KeyDeckGeometry.symbolTextSize(kh));
             labelPaint.setColor(textColor);
         } else {
             labelPaint.setTypeface(sansRegular);
-            labelPaint.setTextSize(display.length() > 1 ? Math.min(36f, kh * 0.36f) : Math.min(56f, kh * 0.48f));
+            labelPaint.setTextSize(KeyDeckGeometry.keyTextSize(kh, display.length() > 1));
             labelPaint.setColor(textColor);
         }
         drawCenteredText(canvas, labelPaint, display, r.centerX(), r.centerY());
@@ -221,7 +218,7 @@ final class KeyDeckRenderer {
         // Subtle corner hint (numbers/symbols in apps, shortcut badge on Home or when enabled in apps)
         if (kind == KeyModel.Kind.CHAR && !box.def.subLabel.isEmpty()) {
             subPaint.setTypeface(sansRegular);
-            float subSz = Math.min(22f, kh * 0.21f);
+            float subSz = KeyDeckGeometry.hintTextSize(kh);
             subPaint.setTextSize(subSz);
             boolean showShortcuts = st.mode == KeyDeckView.Mode.RESTING && shortcutsEnabled
                 && !st.symMode && box.def.label.length() == 1
@@ -349,11 +346,7 @@ final class KeyDeckRenderer {
     }
 
     static String displayLabel(KeyModel.KeyDef def, RenderState st) {
-        if (def.kind == KeyModel.Kind.CHAR && !st.symMode && def.label.length() == 1
-            && Character.isLetter(def.label.charAt(0))) {
-            return (st.shiftOn || st.capsLock) ? def.label.toUpperCase() : def.label.toLowerCase();
-        }
-        return def.label;
+        return KeyboardInputController.displayLabel(def, st, st.symMode);
     }
 
     private static boolean isModifierActive(KeyModel.Kind kind, RenderState st) {

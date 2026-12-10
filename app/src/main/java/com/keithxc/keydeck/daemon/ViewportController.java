@@ -8,6 +8,7 @@ import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
 import com.keithxc.keydeck.core.KeyDeckConfig;
+import com.keithxc.keydeck.core.ViewportPolicy;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collections;
@@ -155,7 +156,7 @@ final class ViewportController {
         registeredListener = null;
     }
 
-    void setAllowlistCsv(String csv) {
+    synchronized void setAllowlistCsv(String csv) {
         allowlist.clear();
         if (csv != null) {
             for (String part : csv.split(",")) {
@@ -170,7 +171,7 @@ final class ViewportController {
         }
     }
 
-    void setEnabled(boolean enable) {
+    synchronized void setEnabled(boolean enable) {
         this.enabled = enable;
         if (!enable) {
             fullscreenOverrideTaskId = -1;
@@ -187,6 +188,12 @@ final class ViewportController {
         this.splitY = clamped;
         if (!enabled) return;
         try {
+            // A configuration reload while rotated must never briefly apply portrait bounds.
+            int rotation = (Integer) getDefaultDisplayRotation.invoke(wm);
+            if (rotation == 1 || rotation == 3) {
+                reconcileForegroundTask();
+                return;
+            }
             List<?> allTasks = (List<?>) getAllRootTaskInfosOnDisplay.invoke(atm, 0);
             if (allTasks != null) {
                 Set<Integer> liveIds = new HashSet<>();
@@ -210,28 +217,38 @@ final class ViewportController {
 
     synchronized boolean toggleFullscreenCurrent() {
         try {
+            // One confirmed snapshot supplies both transaction token and event metadata.
             Object focused = getFocusedRootTaskInfo.invoke(atm);
-            if (focused == null) return false;
+            if (focused == null) return isFullscreenOverride();
             int taskId = focused.getClass().getField("taskId").getInt(focused);
+            int displayId = readIntField(focused, "displayId", 0);
+            int rotation = (Integer) getDefaultDisplayRotation.invoke(wm);
+            boolean landscape = rotation == 1 || rotation == 3;
+            String pkg = extractPackageName(focused);
+            ViewportPolicy.TaskKind kind = classifyTask(focused);
+            boolean allowlisted = allowlist.contains(pkg);
+            ViewportPolicy.ToggleDecision decision = ViewportPolicy.toggle(enabled, displayId,
+                kind, landscape, allowlisted, taskId, fullscreenOverrideTaskId);
+            if (!decision.allowed) return isFullscreenOverride();
             Object token = focused.getClass().getField("token").get(focused);
-            if (isHomeOrRecents(focused)) return false;
-
-            if (fullscreenOverrideTaskId == taskId) {
-                fullscreenOverrideTaskId = -1;
-                if (enabled && !lastLandscape && !allowlist.contains(extractPackageName(focused))) {
-                    applyMode6Bounds(taskId, token, focused);
-                }
-                notifyStateIfChanged();
-                return false;
+            if (decision.action == ViewportPolicy.TaskAction.CONSTRAIN) {
+                applyMode6Bounds(taskId, token, focused);
             } else {
-                fullscreenOverrideTaskId = taskId;
                 applyFullscreen(taskId, token);
                 managedTaskTokens.remove(taskId);
-                notifyStateIfChanged();
-                return true;
             }
+            // Preserve the established override and event if the platform rejected the WCT.
+            fullscreenOverrideTaskId = decision.overrideTaskId;
+            lastTopTaskId = taskId;
+            lastTopPackage = pkg;
+            lastLandscape = landscape;
+            lastTopIsHome = false;
+            lastTopIsRecents = false;
+            lastTopIsAllowlisted = allowlisted;
+            notifyStateIfChanged();
+            return isFullscreenOverride();
         } catch (Throwable t) {
-            return false;
+            return isFullscreenOverride();
         }
     }
 
@@ -257,15 +274,19 @@ final class ViewportController {
             boolean taskChanged = (taskId != lastTopTaskId);
             lastTopTaskId = taskId;
             lastTopPackage = pkg;
+            ViewportPolicy.TaskKind kind = classifyTask(focused);
+            boolean recents = kind == ViewportPolicy.TaskKind.RECENTS;
+            boolean home = kind == ViewportPolicy.TaskKind.HOME;
+            boolean allowlisted = !home && !recents && allowlist.contains(pkg);
+            fullscreenOverrideTaskId = ViewportPolicy.retainOverride(fullscreenOverrideTaskId,
+                taskId, kind, allowlisted);
+            ViewportPolicy.TaskAction action = ViewportPolicy.taskAction(enabled,
+                kind, landscape, fullscreenOverrideTaskId == taskId, allowlisted);
 
-            if (isHomeOrRecents(focused)) {
-                boolean recents = isRecentsTask(focused);
-                lastTopIsHome = !recents;
+            if (action == ViewportPolicy.TaskAction.NONE) {
+                lastTopIsHome = home;
                 lastTopIsRecents = recents;
                 lastTopIsAllowlisted = false;
-                if (fullscreenOverrideTaskId > 0) {
-                    fullscreenOverrideTaskId = -1;
-                }
                 if (taskChanged || (++reconcileTick % 8 == 0)) {
                     pruneAndOccludeBackgroundTasks(taskId, false);
                 }
@@ -275,14 +296,9 @@ final class ViewportController {
 
             lastTopIsHome = false;
             lastTopIsRecents = false;
-            if (fullscreenOverrideTaskId > 0 && fullscreenOverrideTaskId != taskId) {
-                fullscreenOverrideTaskId = -1;
-            }
-
-            boolean allowlisted = allowlist.contains(pkg);
             lastTopIsAllowlisted = allowlisted;
 
-            if (landscape || fullscreenOverrideTaskId == taskId || allowlisted) {
+            if (action == ViewportPolicy.TaskAction.RESTORE_FULLSCREEN) {
                 if (managedTaskTokens.containsKey(taskId) || isMode6(focused)) {
                     applyFullscreen(taskId, token);
                     managedTaskTokens.remove(taskId);
@@ -409,26 +425,17 @@ final class ViewportController {
             + " recents=" + (lastTopIsRecents ? 1 : 0)
             + " land=" + (lastLandscape ? 1 : 0)
             + " home=" + (lastTopIsHome ? 1 : 0)
+            + " task=" + lastTopTaskId
             + " pkg=" + (lastTopPackage == null ? "" : lastTopPackage);
     }
 
-    private static boolean isRecentsTask(Object taskInfo) {
-        return taskInfo.toString().contains("mActivityType=recents");
+    private static ViewportPolicy.TaskKind classifyTask(Object taskInfo) {
+        return ViewportPolicy.classify(extractPackageName(taskInfo), extractTopClassName(taskInfo),
+            taskInfo.toString());
     }
 
     private static boolean isHomeOrRecents(Object taskInfo) {
-        String pkg = extractPackageName(taskInfo);
-        String topClass = extractTopClassName(taskInfo);
-        if ("com.keithxc.keydeck".equals(pkg)) {
-            if (topClass.endsWith(".home.KeyDeckHomeActivity")) {
-                return true;
-            }
-            if (topClass.endsWith(".ui.MainActivity")) {
-                return false;
-            }
-        }
-        String s = taskInfo.toString();
-        return s.contains("mActivityType=home") || s.contains("mActivityType=recents");
+        return classifyTask(taskInfo) != ViewportPolicy.TaskKind.APP;
     }
 
     private static String extractTopClassName(Object taskInfo) {
@@ -500,7 +507,8 @@ final class ViewportController {
     int getSplitY() { return splitY; }
     boolean isFullscreenOverride() { return fullscreenOverrideTaskId > 0 && fullscreenOverrideTaskId == lastTopTaskId; }
     boolean isAllowlistedForeground() { return !lastTopIsHome && lastTopIsAllowlisted; }
-    boolean shouldHideDeck() { return enabled && (lastLandscape || lastTopIsRecents || isFullscreenOverride() || isAllowlistedForeground()); }
+    boolean shouldHideDeck() { return ViewportPolicy.hideDeck(enabled, lastTopIsRecents,
+        lastLandscape, isFullscreenOverride(), isAllowlistedForeground()); }
     boolean isLandscape() { return lastLandscape; }
     String getLastTopPackage() { return lastTopPackage; }
     int getLastTopTaskId() { return lastTopTaskId; }

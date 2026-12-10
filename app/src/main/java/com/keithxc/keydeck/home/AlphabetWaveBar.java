@@ -39,7 +39,6 @@ public final class AlphabetWaveBar extends View {
     private static final float CANCEL_ZONE_X_PX = 110f;
     private static final float WAVE_SIGMA_PX = 120f;
     private static final float WAVE_MAX_SHIFT_PX = 82f;
-    private static final float FINE_STEP_PX = 96f;
     private static final long QUICK_TAP_MAX_MS = 165L;
     private static final float QUICK_TAP_MAX_DIST_PX = 22f;
 
@@ -104,10 +103,13 @@ public final class AlphabetWaveBar extends View {
     }
 
     public void setBuckets(List<LetterBucket> newBuckets) {
+        boolean wasScrubbing = scrubbing;
+        resetScrub();
         buckets.clear();
         if (newBuckets != null) {
             buckets.addAll(newBuckets);
         }
+        if (wasScrubbing) listener.onScrubCancel();
         invalidate();
     }
 
@@ -131,7 +133,7 @@ public final class AlphabetWaveBar extends View {
                 downY = touchY = y;
                 activeBucketIdx = -1;
                 activeAppIdx = -1;
-                getParent().requestDisallowInterceptTouchEvent(true);
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 updateSelectionFromTouch(x, y);
                 invalidate();
                 return true;
@@ -146,6 +148,7 @@ public final class AlphabetWaveBar extends View {
 
             case MotionEvent.ACTION_UP:
                 if (!scrubbing) return false;
+                updateSelectionFromTouch(x, y);
                 finishScrub(event.getEventTime(), x, y);
                 return true;
 
@@ -161,11 +164,6 @@ public final class AlphabetWaveBar extends View {
     }
 
     private void updateSelectionFromTouch(float x, float y) {
-        float padTop = 26f;
-        float padBottom = 26f;
-        float usableH = Math.max(120f, getHeight() - padTop - padBottom);
-        float slotH = usableH / buckets.size();
-
         boolean nowCancelled = (x < CANCEL_ZONE_X_PX);
         boolean wantLock = !nowCancelled && (x < getWidth() - LOCK_GEAR_OFFSET_PX);
 
@@ -180,19 +178,16 @@ public final class AlphabetWaveBar extends View {
         if (!wantLock) {
             // Gear 1: right-edge fast letter + proportional app scrub
             letterLocked = false;
-            float relY = clamp(y - padTop, 0f, usableH - 0.01f);
-            int bIdx = clampInt((int) (relY / slotH), 0, buckets.size() - 1);
+            int bIdx = HomeLogic.railBucket(y, getHeight(), buckets.size());
             LetterBucket bucket = buckets.get(bIdx);
-            float frac = clamp((relY - bIdx * slotH) / slotH, 0f, 0.999f);
-            int aIdx = bucket.apps.isEmpty() ? 0 : clampInt((int) (frac * bucket.apps.size()), 0, bucket.apps.size() - 1);
+            int aIdx = HomeLogic.railApp(y, getHeight(), buckets.size(), bucket.apps.size());
             activeBucketIdx = bIdx;
             activeAppIdx = aIdx;
         } else {
             // Gear 2: locked current letter -> comfortable vertical precision picking across every app in bucket
             if (!letterLocked || activeBucketIdx < 0 || activeBucketIdx >= buckets.size()) {
                 if (activeBucketIdx < 0 || activeBucketIdx >= buckets.size()) {
-                    float relY = clamp(y - padTop, 0f, usableH - 0.01f);
-                    activeBucketIdx = clampInt((int) (relY / slotH), 0, buckets.size() - 1);
+                    activeBucketIdx = HomeLogic.railBucket(y, getHeight(), buckets.size());
                     activeAppIdx = 0;
                 }
                 letterLocked = true;
@@ -201,10 +196,7 @@ public final class AlphabetWaveBar extends View {
                 triggerHaptic(HapticFeedbackConstants.CLOCK_TICK);
             }
             LetterBucket bucket = buckets.get(activeBucketIdx);
-            if (!bucket.apps.isEmpty()) {
-                int deltaSteps = Math.round((y - lockAnchorY) / FINE_STEP_PX);
-                activeAppIdx = clampInt(lockAnchorAppIdx + deltaSteps, 0, bucket.apps.size() - 1);
-            }
+            activeAppIdx = HomeLogic.fineApp(lockAnchorAppIdx, y - lockAnchorY, bucket.apps.size());
         }
 
         if (!cancelled && (activeBucketIdx != prevBucket || activeAppIdx != prevApp)) {
@@ -248,6 +240,7 @@ public final class AlphabetWaveBar extends View {
     }
 
     private void resetScrub() {
+        if (scrubbing && getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
         scrubbing = false;
         letterLocked = false;
         cancelled = false;
@@ -263,9 +256,8 @@ public final class AlphabetWaveBar extends View {
 
         float w = getWidth();
         float h = getHeight();
-        float padTop = 26f;
-        float padBottom = 26f;
-        float usableH = Math.max(120f, h - padTop - padBottom);
+        float padTop = HomeLogic.railPadding(h);
+        float usableH = HomeLogic.railHeight(h);
         float slotH = usableH / buckets.size();
         float baseX = w - 40f;
 
@@ -318,9 +310,7 @@ public final class AlphabetWaveBar extends View {
         String title = cancelled
             ? "Cancel"
             : (item != null ? item.label : String.valueOf(bucket.letter));
-        if (title.length() > 18) {
-            title = title.substring(0, 17) + "…";
-        }
+        title = HomeLogic.truncateTitle(title, 18);
         String hint = cancelled
             ? "RELEASE TO RETURN"
             : (letterLocked
@@ -362,7 +352,4 @@ public final class AlphabetWaveBar extends View {
         return Math.max(min, Math.min(max, v));
     }
 
-    private static int clampInt(int v, int min, int max) {
-        return Math.max(min, Math.min(max, v));
-    }
 }

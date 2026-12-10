@@ -31,7 +31,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.keithxc.keydeck.core.DaemonClient;
 import com.keithxc.keydeck.core.KeyDeckConfig;
+import com.keithxc.keydeck.core.ViewportPolicy;
 import com.keithxc.keydeck.home.HomeBridge;
+import com.keithxc.keydeck.keyboard.AsciiKeyMap;
 import com.keithxc.keydeck.keyboard.KeyDeckView;
 import com.keithxc.keydeck.ui.MainActivity;
 import java.io.BufferedReader;
@@ -64,12 +66,13 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
 
     private boolean deckAttached = false;
     private boolean pillAttached = false;
+    private boolean destroyed = false;
     private boolean fullscreenOverride = false;
-    private boolean daemonHideDeck = false;
     private boolean daemonAllowlisted = false;
     private boolean daemonRecents = false;
     private boolean isLandscape = false;
     private String currentTopPkg = "";
+    private int currentTopTaskId = -1;
     private int displayHeightPx = KeyDeckConfig.DEFAULT_DISPLAY_HEIGHT;
     private int navBarPx = KeyDeckConfig.DEFAULT_NAV_BAR_PX;
 
@@ -104,8 +107,9 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         HomeBridge.setOnHomeResumedCallback(() -> {
             if (!isLandscape && KeyDeckConfig.isEnabled(this)) {
                 fullscreenOverride = false;
-                daemonHideDeck = false;
                 daemonAllowlisted = false;
+                daemonRecents = false;
+                if (deckView != null) deckView.cancelPendingInput();
                 currentTopPkg = getPackageName();
                 syncOverlayVisibility();
             }
@@ -148,6 +152,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         stopDaemonWatcher();
         HomeBridge.setOnHomeResumedCallback(null);
         try {
@@ -253,6 +258,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
 
     private void removeDeckWindow() {
         if (!deckAttached || deckView == null) return;
+        deckView.cancelPendingInput();
         try {
             windowManager.removeViewImmediate(deckView);
         } catch (Throwable ignored) {
@@ -328,11 +334,8 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
             daemonClient.hidChar(c);
             return;
         }
-        int keyCode = mapCharToKeyCode(c);
-        if (keyCode != 0) {
-            int meta = Character.isUpperCase(c) ? (KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON) : 0;
-            daemonClient.injectKey(keyCode, meta);
-        }
+        AsciiKeyMap.Stroke stroke = AsciiKeyMap.fromChar(c);
+        if (stroke != null) daemonClient.injectKey(stroke.keyCode, stroke.metaState);
     }
 
     @Override
@@ -420,9 +423,12 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
 
     @Override
     public void onToggleFullscreen() {
+        final int requestedTask = currentTopTaskId;
+        final String requestedPackage = currentTopPkg;
         daemonClient.toggleFullscreen(resp -> mainHandler.post(() -> {
-            fullscreenOverride = resp != null && resp.contains("full=1");
-            daemonHideDeck = fullscreenOverride || daemonAllowlisted || isLandscape;
+            if (resp == null || !resp.startsWith("OK ") || requestedTask != currentTopTaskId
+                    || !requestedPackage.equals(currentTopPkg)) return;
+            fullscreenOverride = resp.contains("full=1");
             syncOverlayVisibility();
             if (!fullscreenOverride && deckView != null) {
                 deckView.setFullscreenActive(false);
@@ -458,23 +464,16 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
     }
 
     private void syncOverlayVisibility() {
-        if (!KeyDeckConfig.isEnabled(this) || !Settings.canDrawOverlays(this)) {
+        if (destroyed) return;
+        ViewportPolicy.OverlayMode mode = ViewportPolicy.overlayMode(KeyDeckConfig.isEnabled(this),
+            Settings.canDrawOverlays(this), isLandscape,
+            daemonRecents ? ViewportPolicy.TaskKind.RECENTS : ViewportPolicy.TaskKind.APP,
+            fullscreenOverride, daemonAllowlisted, KeyDeckConfig.isHardHiddenPackage(currentTopPkg));
+        if (mode == ViewportPolicy.OverlayMode.HIDDEN) {
             removeDeckWindow();
             removeRestorePill();
-            return;
-        }
-        if (isLandscape) {
-            removeDeckWindow();
-            removeRestorePill();
-            return;
-        }
-        if (daemonHideDeck || fullscreenOverride) {
-            if (daemonRecents || (daemonAllowlisted && !fullscreenOverride && KeyDeckConfig.isHardHiddenPackage(currentTopPkg))) {
-                removeDeckWindow();
-                removeRestorePill();
-            } else {
-                attachRestorePill();
-            }
+        } else if (mode == ViewportPolicy.OverlayMode.RESTORE_PILL) {
+            attachRestorePill();
         } else {
             attachDeckWindow();
         }
@@ -531,19 +530,28 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
     }
 
     private void handleDaemonEvent(String line) {
-        boolean hide = line.contains("hideDeck=1");
         boolean full = line.contains("full=1");
         boolean allow = line.contains("allow=1");
         boolean recents = line.contains("recents=1");
         boolean land = line.contains("land=1");
+        int taskId = -1;
+        for (String part : line.split(" ")) {
+            if (part.startsWith("task=")) {
+                try { taskId = Integer.parseInt(part.substring(5)); } catch (NumberFormatException ignored) {}
+            }
+        }
         String pkg = "";
         int idx = line.indexOf("pkg=");
         if (idx >= 0) {
             pkg = line.substring(idx + 4).trim();
         }
         final String finalPkg = pkg;
+        final int finalTaskId = taskId;
         mainHandler.post(() -> {
-            daemonHideDeck = hide;
+            if (deckView != null && (finalTaskId != currentTopTaskId || !finalPkg.equals(currentTopPkg))) {
+                deckView.cancelPendingInput();
+            }
+            currentTopTaskId = finalTaskId;
             fullscreenOverride = full;
             daemonAllowlisted = allow;
             daemonRecents = recents;
@@ -565,13 +573,4 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         }
     }
 
-    private static int mapCharToKeyCode(char c) {
-        if (c == ' ') return KeyEvent.KEYCODE_SPACE;
-        if (c == ',') return KeyEvent.KEYCODE_COMMA;
-        if (c == '.') return KeyEvent.KEYCODE_PERIOD;
-        if (c >= 'a' && c <= 'z') return KeyEvent.KEYCODE_A + (c - 'a');
-        if (c >= 'A' && c <= 'Z') return KeyEvent.KEYCODE_A + (c - 'A');
-        if (c >= '0' && c <= '9') return KeyEvent.KEYCODE_0 + (c - '0');
-        return 0;
-    }
 }

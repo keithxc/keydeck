@@ -3,6 +3,7 @@ package com.keithxc.keydeck.daemon;
 import android.system.Os;
 import android.system.OsConstants;
 import java.io.FileDescriptor;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -56,15 +57,39 @@ final class UhidKeyboard {
         (byte) 0xC0               // End Collection
     };
 
+    interface EventWriter { void write(byte[] event) throws Exception; }
+    interface Sleeper { void sleep(long millis) throws InterruptedException; }
+
+    private final EventWriter eventWriter;
+    private final boolean ownsDevice;
+    private final Sleeper sleeper;
     private FileDescriptor fd;
+
+    UhidKeyboard() {
+        this.eventWriter = event -> {
+            if (Os.write(fd, event, 0, event.length) != event.length) throw new IOException("Short UHID write");
+        };
+        this.ownsDevice = true;
+        this.sleeper = Thread::sleep;
+    }
+
+    /** Deterministic transport seam; production and tests use identical report serialization. */
+    UhidKeyboard(EventWriter writer, Sleeper sleeper) {
+        this.eventWriter = java.util.Objects.requireNonNull(writer);
+        this.ownsDevice = false;
+        this.sleeper = java.util.Objects.requireNonNull(sleeper);
+        this.open = true;
+    }
+
     private volatile boolean open = false;
 
     synchronized boolean open() {
-        if (open && fd != null) return true;
+        if (isOpen()) return true;
+        if (!ownsDevice) return false;
         try {
             fd = Os.open("/dev/uhid", OsConstants.O_RDWR | OsConstants.O_CLOEXEC, 0);
             byte[] createEv = buildCreate2Event();
-            Os.write(fd, createEv, 0, createEv.length);
+            writeEvent(createEv);
             open = true;
             startDrainThread();
             return true;
@@ -76,42 +101,52 @@ final class UhidKeyboard {
     }
 
     boolean isOpen() {
-        return open && fd != null;
+        return open;
     }
 
     synchronized boolean tapStroke(HidKeyMap.HidStroke stroke) {
-        if (!open || fd == null || stroke == null) return false;
+        if (!isOpen() || stroke == null) return false;
+        boolean success = false;
         try {
+            // Establish modifiers before the key, and release the key before modifiers.
+            if (stroke.modifiers != 0 && stroke.usage != 0) sendReport(stroke.modifiers, (byte) 0);
             sendReport(stroke.modifiers, stroke.usage);
-            Thread.sleep(6);
-            sendReport((byte) 0, (byte) 0);
-            return true;
-        } catch (Throwable t) {
-            return false;
+            sleeper.sleep(6);
+            success = true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (Exception failure) {
+            // The finally block still releases a partially delivered chord.
+        } finally {
+            if (stroke.modifiers != 0 && stroke.usage != 0) {
+                try { sendReport(stroke.modifiers, (byte) 0); }
+                catch (Exception failure) { success = false; }
+            }
+            try { sendReport((byte) 0, (byte) 0); }
+            catch (Exception failure) {
+                success = false;
+                close(); // Destroy only when neutral delivery fails and host state is uncertain.
+            }
         }
+        return success;
     }
 
     synchronized boolean tapModifierOnly(int modMask) {
-        if (!open || fd == null) return false;
-        try {
-            sendReport((byte) modMask, (byte) 0);
-            Thread.sleep(10);
-            sendReport((byte) 0, (byte) 0);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        }
+        return tapStroke(new HidKeyMap.HidStroke(modMask, 0));
     }
 
     synchronized void close() {
+        if (!open && fd == null) return;
+        if (isOpen()) {
+            try { sendReport((byte) 0, (byte) 0); } catch (Exception ignored) { }
+        }
         open = false;
+        try {
+            ByteBuffer buf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+            buf.putInt(UHID_DESTROY);
+            writeEvent(buf.array());
+        } catch (Exception ignored) { }
         if (fd != null) {
-            try {
-                ByteBuffer buf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
-                buf.putInt(UHID_DESTROY);
-                Os.write(fd, buf.array(), 0, 4);
-            } catch (Throwable ignored) {
-            }
             try {
                 Os.close(fd);
             } catch (Throwable ignored) {
@@ -126,7 +161,11 @@ final class UhidKeyboard {
         buf.putInt(UHID_INPUT2);
         buf.putShort((short) report.length);
         buf.put(report);
-        Os.write(fd, buf.array(), 0, buf.capacity());
+        writeEvent(buf.array());
+    }
+
+    private void writeEvent(byte[] event) throws Exception {
+        eventWriter.write(event);
     }
 
     private static byte[] buildCreate2Event() {
@@ -156,15 +195,19 @@ final class UhidKeyboard {
     }
 
     private void startDrainThread() {
+        final FileDescriptor drainFd = fd;
         Thread t = new Thread(() -> {
             byte[] sink = new byte[UHID_EVENT_SIZE];
-            while (open && fd != null) {
+            while (open && fd == drainFd) {
                 try {
-                    int n = Os.read(fd, sink, 0, sink.length);
+                    int n = Os.read(drainFd, sink, 0, sink.length);
                     if (n <= 0) break;
                 } catch (Throwable e) {
                     break;
                 }
+            }
+            synchronized (UhidKeyboard.this) {
+                if (fd == drainFd && open) close();
             }
         }, "KeyDeckUhidDrain");
         t.setDaemon(true);

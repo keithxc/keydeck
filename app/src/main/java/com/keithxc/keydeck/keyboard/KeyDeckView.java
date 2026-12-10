@@ -11,6 +11,7 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import com.keithxc.keydeck.core.KeyDeckConfig;
+import com.keithxc.keydeck.core.KeyDeckGeometry;
 import com.keithxc.keydeck.home.HomeBridge;
 import com.keithxc.keydeck.keyboard.KeyDeckRenderer.KeyBox;
 import com.keithxc.keydeck.keyboard.KeyDeckRenderer.RenderState;
@@ -40,14 +41,13 @@ public final class KeyDeckView extends View {
     }
 
     private static final int LONG_PRESS_MS = 400;
-    private static final int DEL_REPEAT_START_MS = 340;
-    private static final int DEL_REPEAT_INTERVAL_MS = 52;
     private static final float SCROLL_SENSITIVITY = 0.026f;
     private static final float FLING_DECAY = 0.89f;
 
     private final Listener listener;
     private final KeyDeckRenderer renderer = new KeyDeckRenderer();
     private final RenderState state = new RenderState();
+    private final KeyboardInputController input;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<KeyModel.KeyDef> utilRow = KeyModel.buildUtilityRow();
     private final List<List<KeyModel.KeyDef>> qwertyRows = KeyModel.buildQwertyRows();
@@ -62,30 +62,25 @@ public final class KeyDeckView extends View {
     private float cursorAccumX = 0f;
     private float scrollHapticAccum = 0f;
     private VelocityTracker velocityTracker;
+    private boolean gestureActive;
+    private boolean flingActive;
     private float flingVelY = 0f;
     private float flingVelX = 0f;
 
+    private final Runnable bannerInvalidateRunnable = this::invalidate;
     private final Runnable longPressRunnable = this::handleLongPress;
-    private final Runnable delRepeatRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (state.pressedBox != null && state.pressedBox.def.kind == KeyModel.Kind.DEL
-                && !state.trackpadDragging) {
-                triggerHaptic(HapticFeedbackConstants.CLOCK_TICK);
-                listener.onDelete();
-                handler.postDelayed(this, DEL_REPEAT_INTERVAL_MS);
-            }
-        }
-    };
     private final Runnable flingRunnable = new Runnable() {
         @Override
         public void run() {
+            if (!flingActive) return;
             if (Math.abs(flingVelY) < 0.06f && Math.abs(flingVelX) < 0.06f) {
                 flingVelY = 0f;
                 flingVelX = 0f;
+                flingActive = false;
                 return;
             }
             listener.onTrackpadScroll(flingVelY, flingVelX);
+            if (!flingActive) return;
             flingVelY *= FLING_DECAY;
             flingVelX *= FLING_DECAY;
             postOnAnimation(this);
@@ -101,9 +96,19 @@ public final class KeyDeckView extends View {
         this.fixedHeightPx = fixedHeightPx;
         this.navBarInsetPx = navBarInsetPx;
         this.listener = listener;
+        this.input = new KeyboardInputController(state, new KeyboardInputController.Sink() {
+            public void text(String text) { listener.onCommitText(text); }
+            public void key(int code, int meta) { listener.onKeyEvent(code, meta); }
+            public void delete() { listener.onDelete(); }
+            public void repeatFeedback() { triggerHaptic(HapticFeedbackConstants.CLOCK_TICK); }
+        }, new KeyboardInputController.Scheduler() {
+            public void post(Runnable r, long delay) { handler.postDelayed(r, delay); }
+            public void remove(Runnable r) { handler.removeCallbacks(r); }
+        });
     }
 
     public void updateGeometry(int newHeightPx, int newNavBarInsetPx) {
+        cancelPendingInput();
         this.state.gboardStyle = KeyDeckConfig.isGboardStyle(getContext());
         this.fixedHeightPx = newHeightPx;
         this.navBarInsetPx = newNavBarInsetPx;
@@ -121,7 +126,8 @@ public final class KeyDeckView extends View {
         state.bannerText = message;
         state.bannerExpireAt = System.currentTimeMillis() + 1400L;
         invalidate();
-        handler.postDelayed(this::invalidate, 1450L);
+        handler.removeCallbacks(bannerInvalidateRunnable);
+        handler.postDelayed(bannerInvalidateRunnable, 1450L);
     }
 
     @Override
@@ -143,21 +149,18 @@ public final class KeyDeckView extends View {
 
         boolean gboard = state.gboardStyle;
         float density = getResources().getDisplayMetrics().density;
-        float minChin = Math.min(KeyDeckConfig.MIN_IME_CHIN_PX, Math.round(44f * density));
-        float bottomChin = Math.max(navBarInsetPx, minChin);
-        float usableH = Math.max(300f, h - bottomChin);
-        float hScale = clamp(h / 1030f, 0.62f, 1.0f);
-        float topPadding = (gboard ? 10f : 8f) * hScale;
-        float statusBarH = (gboard ? 22f : 34f) * hScale;
-        float utilH = Math.max(62f, usableH * 0.12f);
-        float keyAreaTop = topPadding + statusBarH + utilH + (gboard ? 16f : 10f) * hScale;
-        float keyAreaH = usableH - keyAreaTop - (gboard ? 12f : 8f) * hScale;
-        float rowH = keyAreaH / 4.0f;
-        float sidePad = (gboard ? 18f : 14f) * hScale;
-        float gapX = (gboard ? 16f : 10f) * hScale;
-        float gapY = (gboard ? 28f : 12f) * hScale;
+        KeyDeckGeometry geometry = new KeyDeckGeometry(h, navBarInsetPx, density, gboard);
+        float topPadding = geometry.topPadding;
+        float statusBarH = geometry.statusBarHeight;
+        float utilH = geometry.utilityHeight;
+        float keyAreaTop = geometry.keyAreaTop;
+        float rowH = geometry.rowHeight;
+        float sidePad = geometry.sidePadding;
+        float gapX = geometry.gapX;
+        float gapY = geometry.gapY;
 
-        layoutRow(utilRow, sidePad, w - sidePad, topPadding + statusBarH, utilH - 4f, gboard ? 6f : 8f, true);
+        layoutRow(utilRow, sidePad, w - sidePad, topPadding + statusBarH, utilH - 4f,
+            gboard ? 6f : 8f, true);
         fretYs[0] = keyAreaTop - 5f;
 
         List<List<KeyModel.KeyDef>> activeRows = state.symMode ? symRows : qwertyRows;
@@ -175,10 +178,10 @@ public final class KeyDeckView extends View {
     ) {
         float totalWeight = 0f;
         for (KeyModel.KeyDef d : row) totalWeight += d.weight;
-        float availW = (right - left) - gapX * (row.size() - 1);
+        float availW = KeyDeckGeometry.availableRowWidth(left, right, row.size(), gapX);
         float x = left;
         for (KeyModel.KeyDef d : row) {
-            float kw = availW * (d.weight / totalWeight);
+            float kw = KeyDeckGeometry.keyWidth(availW, d.weight, totalWeight);
             boxes.add(new KeyBox(d, new RectF(x, top, x + kw, top + height), isUtility));
             x += kw + gapX;
         }
@@ -195,6 +198,12 @@ public final class KeyDeckView extends View {
         float x = event.getX();
         float y = event.getY();
 
+        // Once hidden/cancelled, queued MOVE/UP events cannot target the next foreground app.
+        if (action == MotionEvent.ACTION_DOWN) {
+            gestureActive = true;
+            if (velocityTracker != null) velocityTracker.recycle();
+            velocityTracker = null;
+        } else if (!gestureActive) return true;
         if (velocityTracker == null) velocityTracker = VelocityTracker.obtain();
         velocityTracker.addMovement(event);
 
@@ -215,7 +224,9 @@ public final class KeyDeckView extends View {
 
         switch (action) {
             case MotionEvent.ACTION_DOWN:
+                cancelTimers();
                 removeCallbacks(flingRunnable);
+                flingActive = false;
                 flingVelX = 0f;
                 flingVelY = 0f;
                 downX = lastX = x;
@@ -227,11 +238,10 @@ public final class KeyDeckView extends View {
                 scrollHapticAccum = 0f;
                 state.pressedBox = findBox(x, y);
                 if (state.pressedBox != null) {
-                    if (state.pressedBox.def.kind == KeyModel.Kind.DEL) {
-                        handler.postDelayed(delRepeatRunnable, DEL_REPEAT_START_MS);
-                    } else if (state.pressedBox.def.kind == KeyModel.Kind.CHAR
-                        || state.pressedBox.def.kind == KeyModel.Kind.SPACE
-                        || state.pressedBox.def.kind == KeyModel.Kind.FULL_TOGGLE) {
+                    if (!input.beginHold(state.pressedBox.def)
+                        && (state.pressedBox.def.kind == KeyModel.Kind.CHAR
+                            || state.pressedBox.def.kind == KeyModel.Kind.SPACE
+                            || state.pressedBox.def.kind == KeyModel.Kind.FULL_TOGGLE)) {
                         handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
                     }
                 }
@@ -242,23 +252,29 @@ public final class KeyDeckView extends View {
                 return handleMove(x, y);
 
             case MotionEvent.ACTION_UP:
+                boolean held = input.finishHold();
                 cancelTimers();
                 if (state.trackpadDragging) {
                     velocityTracker.computeCurrentVelocity(16);
                     flingVelY = clamp(velocityTracker.getYVelocity() * SCROLL_SENSITIVITY * 0.85f, -4.5f, 4.5f);
                     flingVelX = clamp(-velocityTracker.getXVelocity() * SCROLL_SENSITIVITY * 0.65f, -3.0f, 3.0f);
                     if (Math.abs(flingVelY) > 0.15f || Math.abs(flingVelX) > 0.15f) {
+                        flingActive = true;
                         postOnAnimation(flingRunnable);
                     }
-                } else if (!state.cursorDragging && !longPressTriggered && state.pressedBox != null) {
+                } else if (!held && !state.cursorDragging && !longPressTriggered && state.pressedBox != null) {
                     handleKeyTap(state.pressedBox.def);
                 }
                 resetTouchState();
                 return true;
 
             case MotionEvent.ACTION_CANCEL:
+                cancelPendingInput();
+                return true;
+
+            case MotionEvent.ACTION_POINTER_UP:
+                // Keep an established two-finger scroll until the final finger lifts.
                 cancelTimers();
-                resetTouchState();
                 return true;
 
             default:
@@ -274,6 +290,12 @@ public final class KeyDeckView extends View {
         lastX = x;
         lastY = y;
 
+        if (state.pressedBox != null && KeyboardInputController.repeats(state.pressedBox.def)
+            && !state.pressedBox.rect.contains(x, y)) {
+            input.cancelHold();
+            state.pressedBox = null;
+        }
+
         // 1. Spacebar horizontal slide -> Titan 2 Cursor Assistant
         if (!state.trackpadDragging && state.pressedBox != null
             && state.pressedBox.def.kind == KeyModel.Kind.SPACE
@@ -286,12 +308,12 @@ public final class KeyDeckView extends View {
             }
             if (state.cursorDragging) {
                 cursorAccumX += dx;
-                while (cursorAccumX >= 28f) {
+                while (gestureActive && cursorAccumX >= 28f) {
                     cursorAccumX -= 28f;
                     triggerHaptic(HapticFeedbackConstants.CLOCK_TICK);
                     listener.onCursorStep(1);
                 }
-                while (cursorAccumX <= -28f) {
+                while (gestureActive && cursorAccumX <= -28f) {
                     cursorAccumX += 28f;
                     triggerHaptic(HapticFeedbackConstants.CLOCK_TICK);
                     listener.onCursorStep(-1);
@@ -324,6 +346,7 @@ public final class KeyDeckView extends View {
             float hScroll = -dx * SCROLL_SENSITIVITY;
             if (Math.abs(vScroll) > 0.002f || Math.abs(hScroll) > 0.002f) {
                 listener.onTrackpadScroll(vScroll, hScroll);
+                if (!gestureActive) return true;
             }
             scrollHapticAccum += Math.abs(dy) + Math.abs(dx);
             if (scrollHapticAccum >= 125f) {
@@ -338,15 +361,16 @@ public final class KeyDeckView extends View {
     private void handleLongPress() {
         if (state.pressedBox == null || state.trackpadDragging || state.cursorDragging) return;
         KeyModel.KeyDef def = state.pressedBox.def;
-        longPressTriggered = true;
 
         if (def.kind == KeyModel.Kind.FULL_TOGGLE) {
+            longPressTriggered = true;
             triggerHaptic(HapticFeedbackConstants.LONG_PRESS);
             listener.onLongPressFullscreen();
             return;
         }
 
         if (def.kind == KeyModel.Kind.SPACE) {
+            longPressTriggered = true;
             triggerHaptic(HapticFeedbackConstants.LONG_PRESS);
             showBanner("SWITCHING IME...");
             listener.onSwitchIme();
@@ -361,6 +385,7 @@ public final class KeyDeckView extends View {
             if (allowAppLaunch && Character.isLetter(ch)) {
                 KeyDeckConfig.ShortcutEntry sc = KeyDeckConfig.getShortcut(ch);
                 if (sc != null) {
+                    longPressTriggered = true;
                     triggerHaptic(HapticFeedbackConstants.LONG_PRESS);
                     showBanner("LAUNCH  →  " + sc.label.toUpperCase());
                     listener.onLetterShortcut(ch);
@@ -368,105 +393,67 @@ public final class KeyDeckView extends View {
                 }
             }
             if (!def.subLabel.isEmpty()) {
+                longPressTriggered = true;
                 triggerHaptic(HapticFeedbackConstants.LONG_PRESS);
-                listener.onCommitText(def.subLabel);
+                input.commitAlternate(def.subLabel);
+                invalidate();
             }
         }
     }
 
     private void handleKeyTap(KeyModel.KeyDef def) {
         triggerHaptic(HapticFeedbackConstants.KEYBOARD_TAP);
+        if (input.tap(def, state.symMode)) {
+            invalidate();
+            return;
+        }
         switch (def.kind) {
-            case SHIFT:
-                if (state.shiftOn && !state.capsLock) {
-                    state.capsLock = true;
-                } else if (state.capsLock) {
-                    state.capsLock = false;
-                    state.shiftOn = false;
-                } else {
-                    state.shiftOn = true;
-                }
-                invalidate();
-                return;
-            case CTRL:
-                state.ctrlOn = !state.ctrlOn;
-                invalidate();
-                return;
-            case ALT:
-                state.altOn = !state.altOn;
-                invalidate();
-                return;
             case SYM:
                 state.symMode = !state.symMode;
                 rebuildLayout(getWidth(), getHeight());
-                invalidate();
-                return;
+                break;
             case PAD_TOGGLE:
                 state.padMode = !state.padMode;
                 showBanner(state.padMode ? "TRACKPAD LOCKED" : "TRACKPAD NORMAL");
-                invalidate();
-                return;
+                break;
             case LANG_SWITCH:
+                cancelPendingInput();
                 showBanner("SWITCHING LANGUAGE");
                 listener.onSwitchIme();
-                return;
+                break;
             case FULL_TOGGLE:
                 listener.onToggleFullscreen();
-                return;
-            case DEL:
-                listener.onDelete();
-                return;
-            case SPACE:
-                if (state.ctrlOn || state.altOn) {
-                    listener.onKeyEvent(KeyEvent.KEYCODE_SPACE, buildMetaState());
-                    clearOneShotModifiers();
-                } else {
-                    listener.onCommitText(" ");
-                }
-                return;
-            case ENTER:
-                listener.onKeyEvent(KeyEvent.KEYCODE_ENTER, buildMetaState());
-                clearOneShotModifiers();
-                return;
-            case BACK:
-                listener.onKeyEvent(KeyEvent.KEYCODE_BACK, 0);
-                return;
-            case HOME:
-                listener.onKeyEvent(KeyEvent.KEYCODE_HOME, 0);
-                return;
-            case UTIL_KEY:
-                listener.onKeyEvent(def.keyCode, buildMetaState());
-                clearOneShotModifiers();
-                return;
-            case CHAR:
-                if ((state.ctrlOn || state.altOn) && def.keyCode != 0) {
-                    listener.onKeyEvent(def.keyCode, buildMetaState());
-                    clearOneShotModifiers();
-                } else {
-                    listener.onCommitText(KeyDeckRenderer.displayLabel(def, state));
-                    if (state.shiftOn && !state.capsLock) {
-                        state.shiftOn = false;
-                        invalidate();
-                    }
-                }
-                return;
+                break;
+            default: break;
         }
+        invalidate();
     }
 
-    private int buildMetaState() {
-        int meta = 0;
-        if (state.ctrlOn) meta |= KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
-        if (state.altOn) meta |= KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
-        if (state.shiftOn || state.capsLock) meta |= KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
-        return meta;
+    /** Cancel timers, inertia and sticky shortcuts when the owning surface is paused/hidden. */
+    public void cancelPendingInput() {
+        cancelTimers();
+        input.cancelInput();
+        removeCallbacks(flingRunnable);
+        flingActive = false;
+        handler.removeCallbacks(bannerInvalidateRunnable);
+        flingVelX = flingVelY = 0f;
+        longPressTriggered = false;
+        resetTouchState();
     }
 
-    private void clearOneShotModifiers() {
-        boolean changed = state.ctrlOn || state.altOn || (state.shiftOn && !state.capsLock);
-        state.ctrlOn = false;
-        state.altOn = false;
-        if (!state.capsLock) state.shiftOn = false;
-        if (changed) invalidate();
+    @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (!hasWindowFocus && input != null) cancelPendingInput();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        cancelPendingInput();
+        super.onDetachedFromWindow();
+    }
+
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (visibility != VISIBLE && input != null) cancelPendingInput();
     }
 
     private KeyBox findBox(float x, float y) {
@@ -478,10 +465,11 @@ public final class KeyDeckView extends View {
 
     private void cancelTimers() {
         handler.removeCallbacks(longPressRunnable);
-        handler.removeCallbacks(delRepeatRunnable);
+        input.cancelHold();
     }
 
     private void resetTouchState() {
+        gestureActive = false;
         state.pressedBox = null;
         state.trackpadDragging = false;
         state.cursorDragging = false;
