@@ -67,6 +67,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
     private boolean fullscreenOverride = false;
     private boolean daemonHideDeck = false;
     private boolean daemonAllowlisted = false;
+    private boolean daemonRecents = false;
     private boolean isLandscape = false;
     private String currentTopPkg = "";
     private int displayHeightPx = KeyDeckConfig.DEFAULT_DISPLAY_HEIGHT;
@@ -468,7 +469,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
             return;
         }
         if (daemonHideDeck || fullscreenOverride) {
-            if (daemonAllowlisted && !fullscreenOverride && KeyDeckConfig.isHardHiddenPackage(currentTopPkg)) {
+            if (daemonRecents || (daemonAllowlisted && !fullscreenOverride && KeyDeckConfig.isHardHiddenPackage(currentTopPkg))) {
                 removeDeckWindow();
                 removeRestorePill();
             } else {
@@ -533,6 +534,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         boolean hide = line.contains("hideDeck=1");
         boolean full = line.contains("full=1");
         boolean allow = line.contains("allow=1");
+        boolean recents = line.contains("recents=1");
         boolean land = line.contains("land=1");
         String pkg = "";
         int idx = line.indexOf("pkg=");
@@ -544,6 +546,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
             daemonHideDeck = hide;
             fullscreenOverride = full;
             daemonAllowlisted = allow;
+            daemonRecents = recents;
             isLandscape = land;
             currentTopPkg = finalPkg;
             syncOverlayVisibility();

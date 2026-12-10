@@ -58,6 +58,7 @@ final class ViewportController {
     private volatile int lastTopTaskId = -1;
     private volatile boolean lastLandscape = false;
     private volatile boolean lastTopIsHome = false;
+    private volatile boolean lastTopIsRecents = false;
     private volatile boolean lastTopIsAllowlisted = false;
     private volatile String lastEventSignature = "";
 
@@ -258,7 +259,9 @@ final class ViewportController {
             lastTopPackage = pkg;
 
             if (isHomeOrRecents(focused)) {
-                lastTopIsHome = true;
+                boolean recents = isRecentsTask(focused);
+                lastTopIsHome = !recents;
+                lastTopIsRecents = recents;
                 lastTopIsAllowlisted = false;
                 if (fullscreenOverrideTaskId > 0) {
                     fullscreenOverrideTaskId = -1;
@@ -271,6 +274,7 @@ final class ViewportController {
             }
 
             lastTopIsHome = false;
+            lastTopIsRecents = false;
             if (fullscreenOverrideTaskId > 0 && fullscreenOverrideTaskId != taskId) {
                 fullscreenOverrideTaskId = -1;
             }
@@ -402,9 +406,14 @@ final class ViewportController {
         return "EVENT hideDeck=" + (shouldHideDeck() ? 1 : 0)
             + " full=" + (isFullscreenOverride() ? 1 : 0)
             + " allow=" + (isAllowlistedForeground() ? 1 : 0)
+            + " recents=" + (lastTopIsRecents ? 1 : 0)
             + " land=" + (lastLandscape ? 1 : 0)
             + " home=" + (lastTopIsHome ? 1 : 0)
             + " pkg=" + (lastTopPackage == null ? "" : lastTopPackage);
+    }
+
+    private static boolean isRecentsTask(Object taskInfo) {
+        return taskInfo.toString().contains("mActivityType=recents");
     }
 
     private static boolean isHomeOrRecents(Object taskInfo) {
@@ -485,7 +494,7 @@ final class ViewportController {
     int getSplitY() { return splitY; }
     boolean isFullscreenOverride() { return fullscreenOverrideTaskId > 0 && fullscreenOverrideTaskId == lastTopTaskId; }
     boolean isAllowlistedForeground() { return !lastTopIsHome && lastTopIsAllowlisted; }
-    boolean shouldHideDeck() { return enabled && (lastLandscape || isFullscreenOverride() || isAllowlistedForeground()); }
+    boolean shouldHideDeck() { return enabled && (lastLandscape || lastTopIsRecents || isFullscreenOverride() || isAllowlistedForeground()); }
     boolean isLandscape() { return lastLandscape; }
     String getLastTopPackage() { return lastTopPackage; }
     int getLastTopTaskId() { return lastTopTaskId; }
