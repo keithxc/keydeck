@@ -10,7 +10,7 @@ import java.util.Map;
  * Shared configuration, geometry defaults, and Unihertz Titan 2 style A-Z shortcut bindings.
  */
 public final class KeyDeckConfig {
-    public static final String VERSION = "0.4.1";
+    public static final String VERSION = "0.4.2";
     public static final String PREFS_NAME = "keydeck_prefs";
     public static final String DAEMON_HOST = "127.0.0.1";
     public static final int DAEMON_PORT = 42917;
@@ -26,6 +26,8 @@ public final class KeyDeckConfig {
     public static final String KEY_PHYSICAL_KBD_MODE = "physical_kbd_mode";
     public static final String KEY_FULLSCREEN_OVERRIDE = "fullscreen_override";
     public static final String KEY_STYLE = "keyboard_style";
+    public static final String KEY_USER_ALLOWLIST = "user_allowlist_csv";
+    public static final String KEY_USER_FORCE_DECK = "user_force_deck_csv";
 
     public static final String STYLE_GBOARD = "gboard";
     public static final String STYLE_OBSIDIAN = "obsidian";
@@ -39,12 +41,44 @@ public final class KeyDeckConfig {
         "com.keithxc.keydeck,"
             + "com.android.settings,"
             + "com.sec.android.app.camera,"
+            + "com.samsung.android.app.galaxyraw,"
+            + "com.samsung.android.ardrawing,"
+            + "com.samsung.android.imageenhancer,"
+            + "com.samsung.android.visionintelligence,"
+            + "com.samsung.android.app.sketchbook,"
+            + "com.samsung.knox.securefolder,"
+            + "com.samsung.android.spay,"
             + "com.google.android.permissioncontroller,"
             + "com.android.permissioncontroller,"
             + "com.samsung.android.biometrics.app.setting,"
             + "com.android.systemui,"
             + "com.samsung.android.incallui,"
-            + "com.android.incallui";
+            + "com.android.incallui,"
+            + "com.blackmagicdesign.android.blackmagiccam,"
+            + "com.lonelycatgames.Xplore,"
+            + "bitpit.launcher";
+
+    private static final java.util.Set<String> HARD_HIDE_PILL_PKGS = new java.util.HashSet<>(
+        java.util.Arrays.asList(
+            "com.keithxc.keydeck",
+            "com.android.settings",
+            "com.sec.android.app.camera",
+            "com.samsung.android.app.galaxyraw",
+            "com.samsung.android.ardrawing",
+            "com.samsung.android.imageenhancer",
+            "com.samsung.android.visionintelligence",
+            "com.samsung.knox.securefolder",
+            "com.samsung.android.spay",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.samsung.android.biometrics.app.setting",
+            "com.android.systemui",
+            "com.samsung.android.incallui",
+            "com.android.incallui",
+            "com.blackmagicdesign.android.blackmagiccam",
+            "bitpit.launcher"
+        )
+    );
 
     private static final Map<Character, ShortcutEntry> DEFAULT_SHORTCUTS;
 
@@ -178,5 +212,76 @@ public final class KeyDeckConfig {
 
     public static ShortcutEntry getShortcut(char upperLetter) {
         return DEFAULT_SHORTCUTS.get(Character.toUpperCase(upperLetter));
+    }
+
+    public static boolean isHardHiddenPackage(String pkg) {
+        return pkg != null && HARD_HIDE_PILL_PKGS.contains(pkg);
+    }
+
+    public static String getEffectiveAllowlistCsv(Context context) {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+        addCsv(set, DEFAULT_ALLOWLIST_CSV);
+        addCsv(set, prefs(context).getString(KEY_USER_ALLOWLIST, ""));
+        java.util.Set<String> removed = new java.util.HashSet<>();
+        addCsv(removed, prefs(context).getString(KEY_USER_FORCE_DECK, ""));
+        set.removeAll(removed);
+        return joinCsv(set);
+    }
+
+    public static boolean togglePersistentAllowlist(Context context, String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return false;
+        String clean = pkg.trim();
+        java.util.LinkedHashSet<String> userAllow = new java.util.LinkedHashSet<>();
+        addCsv(userAllow, prefs(context).getString(KEY_USER_ALLOWLIST, ""));
+        java.util.LinkedHashSet<String> userForce = new java.util.LinkedHashSet<>();
+        addCsv(userForce, prefs(context).getString(KEY_USER_FORCE_DECK, ""));
+
+        java.util.Set<String> defaults = new java.util.HashSet<>();
+        addCsv(defaults, DEFAULT_ALLOWLIST_CSV);
+
+        boolean currentlyAllowlisted = (defaults.contains(clean) || userAllow.contains(clean))
+            && !userForce.contains(clean);
+        boolean nowAllowlisted;
+        if (currentlyAllowlisted) {
+            userAllow.remove(clean);
+            if (defaults.contains(clean)) {
+                userForce.add(clean);
+            }
+            nowAllowlisted = false;
+        } else {
+            userForce.remove(clean);
+            if (!defaults.contains(clean)) {
+                userAllow.add(clean);
+            }
+            nowAllowlisted = true;
+        }
+        prefs(context).edit()
+            .putString(KEY_USER_ALLOWLIST, joinCsv(userAllow))
+            .putString(KEY_USER_FORCE_DECK, joinCsv(userForce))
+            .apply();
+        return nowAllowlisted;
+    }
+
+    public static int getUserAllowlistCount(Context context) {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+        addCsv(set, prefs(context).getString(KEY_USER_ALLOWLIST, ""));
+        return set.size();
+    }
+
+    private static void addCsv(java.util.Collection<String> out, String csv) {
+        if (csv == null || csv.isEmpty()) return;
+        for (String part : csv.split(",")) {
+            String t = part.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+    }
+
+    private static String joinCsv(java.util.Collection<String> items) {
+        StringBuilder sb = new StringBuilder();
+        for (String item : items) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(item);
+        }
+        return sb.toString();
     }
 }

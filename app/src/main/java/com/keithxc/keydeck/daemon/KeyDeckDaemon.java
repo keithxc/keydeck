@@ -10,6 +10,7 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -26,6 +27,7 @@ public final class KeyDeckDaemon {
     private final InputInjector injector;
     private final UhidKeyboard uhidKeyboard = new UhidKeyboard();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    private final CopyOnWriteArrayList<BufferedWriter> watchers = new CopyOnWriteArrayList<>();
     private final AtomicBoolean running = new AtomicBoolean(true);
 
     private volatile ScheduledFuture<?> pendingReconcile;
@@ -69,7 +71,9 @@ public final class KeyDeckDaemon {
         }));
 
         viewport.setSplitY(initialSplitY);
+        viewport.setStateListener(this::broadcastState);
         viewport.registerTaskListener(this::scheduleReconcile);
+        ensureResizableSettings();
         if (startEnabled) {
             viewport.setEnabled(true);
             syncUhidState(true);
@@ -140,7 +144,12 @@ public final class KeyDeckDaemon {
              BufferedWriter out = new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8))) {
             String line;
             while (running.get() && (line = in.readLine()) != null) {
-                String response = dispatch(line.trim());
+                String trimmed = line.trim();
+                if ("WATCH".equals(trimmed)) {
+                    runWatcherLoop(in, out);
+                    break;
+                }
+                String response = dispatch(trimmed);
                 out.write(response);
                 out.write('\n');
                 out.flush();
@@ -148,6 +157,47 @@ public final class KeyDeckDaemon {
                     break;
                 }
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void runWatcherLoop(BufferedReader in, BufferedWriter out) {
+        watchers.add(out);
+        try {
+            synchronized (out) {
+                out.write(viewport.buildEventLine());
+                out.write('\n');
+                out.flush();
+            }
+            while (running.get() && in.readLine() != null) {
+                // Keep socket alive until client disconnects
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            watchers.remove(out);
+        }
+    }
+
+    private void broadcastState() {
+        if (watchers.isEmpty()) return;
+        String event = viewport.buildEventLine();
+        for (BufferedWriter out : watchers) {
+            try {
+                synchronized (out) {
+                    out.write(event);
+                    out.write('\n');
+                    out.flush();
+                }
+            } catch (Throwable t) {
+                watchers.remove(out);
+            }
+        }
+    }
+
+    private void ensureResizableSettings() {
+        try {
+            runShell("settings", "put", "global", "force_resizable_activities", "1");
+            runShell("settings", "put", "global", "enable_non_resizable_multi_window", "1");
         } catch (Throwable ignored) {
         }
     }
@@ -168,6 +218,8 @@ public final class KeyDeckDaemon {
                         + " w=" + viewport.getDisplayWidth()
                         + " h=" + viewport.getDisplayHeight()
                         + " full=" + (viewport.isFullscreenOverride() ? 1 : 0)
+                        + " allow=" + (viewport.isAllowlistedForeground() ? 1 : 0)
+                        + " hideDeck=" + (viewport.shouldHideDeck() ? 1 : 0)
                         + " land=" + (viewport.isLandscape() ? 1 : 0)
                         + " taskId=" + viewport.getLastTopTaskId()
                         + " pkg=" + viewport.getLastTopPackage();

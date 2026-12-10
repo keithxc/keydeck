@@ -28,11 +28,19 @@ import android.view.WindowManager;
 import android.view.WindowMetrics;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
+import android.widget.Toast;
 import com.keithxc.keydeck.core.DaemonClient;
 import com.keithxc.keydeck.core.KeyDeckConfig;
 import com.keithxc.keydeck.home.HomeBridge;
 import com.keithxc.keydeck.keyboard.KeyDeckView;
 import com.keithxc.keydeck.ui.MainActivity;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Foreground service hosting the persistent Layer-2038 Resting Keyboard Deck.
@@ -57,9 +65,16 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
     private boolean deckAttached = false;
     private boolean pillAttached = false;
     private boolean fullscreenOverride = false;
+    private boolean daemonHideDeck = false;
+    private boolean daemonAllowlisted = false;
     private boolean isLandscape = false;
+    private String currentTopPkg = "";
     private int displayHeightPx = KeyDeckConfig.DEFAULT_DISPLAY_HEIGHT;
     private int navBarPx = KeyDeckConfig.DEFAULT_NAV_BAR_PX;
+
+    private volatile boolean watcherRunning = false;
+    private volatile Socket watcherSocket;
+    private Thread watcherThread;
 
     private final BroadcastReceiver configReceiver = new BroadcastReceiver() {
         @Override
@@ -86,11 +101,15 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         registerReceiver(configReceiver, filter, RECEIVER_NOT_EXPORTED);
 
         HomeBridge.setOnHomeResumedCallback(() -> {
-            if (fullscreenOverride && !isLandscape && KeyDeckConfig.isEnabled(this)) {
+            if (!isLandscape && KeyDeckConfig.isEnabled(this)) {
                 fullscreenOverride = false;
-                attachDeckWindow();
+                daemonHideDeck = false;
+                daemonAllowlisted = false;
+                currentTopPkg = getPackageName();
+                syncOverlayVisibility();
             }
         });
+        startDaemonWatcher();
     }
 
     @Override
@@ -98,6 +117,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         String action = intent != null ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
             KeyDeckConfig.setEnabled(this, false);
+            stopDaemonWatcher();
             daemonClient.setEnabled(false, null);
             removeDeckWindow();
             removeRestorePill();
@@ -110,10 +130,8 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         KeyDeckConfig.setEnabled(this, true);
         fullscreenOverride = false;
         applyGeometryAndSyncDaemon();
-
-        if (Settings.canDrawOverlays(this) && !isLandscape) {
-            attachDeckWindow();
-        }
+        startDaemonWatcher();
+        syncOverlayVisibility();
         return START_STICKY;
     }
 
@@ -123,21 +141,13 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         boolean nowLand = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
         if (nowLand != isLandscape) {
             isLandscape = nowLand;
-            if (isLandscape) {
-                removeDeckWindow();
-                removeRestorePill();
-            } else if (KeyDeckConfig.isEnabled(this) && Settings.canDrawOverlays(this)) {
-                if (fullscreenOverride) {
-                    attachRestorePill();
-                } else {
-                    attachDeckWindow();
-                }
-            }
+            syncOverlayVisibility();
         }
     }
 
     @Override
     public void onDestroy() {
+        stopDaemonWatcher();
         HomeBridge.setOnHomeResumedCallback(null);
         try {
             unregisterReceiver(configReceiver);
@@ -203,7 +213,7 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         refreshDisplayMetrics();
         int splitY = KeyDeckConfig.computeSplitY(this, displayHeightPx);
         int deckH = KeyDeckConfig.computeDeckHeightPx(this, displayHeightPx);
-        daemonClient.setAllowlist(KeyDeckConfig.DEFAULT_ALLOWLIST_CSV);
+        daemonClient.setAllowlist(KeyDeckConfig.getEffectiveAllowlistCsv(this));
         daemonClient.setPhysicalMode(KeyDeckConfig.isPhysicalKeyboardMode(this), null);
         daemonClient.setSplitY(splitY, null);
         daemonClient.setEnabled(true, null);
@@ -265,7 +275,17 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
         bg.setCornerRadius(40f);
         bg.setStroke(2, 0xFF34D399);
         pill.setBackground(bg);
-        pill.setOnClickListener(v -> onToggleFullscreen());
+        pill.setOnClickListener(v -> {
+            if (daemonAllowlisted && !fullscreenOverride && !currentTopPkg.isEmpty()) {
+                onLongPressFullscreen();
+            } else {
+                onToggleFullscreen();
+            }
+        });
+        pill.setOnLongClickListener(v -> {
+            onLongPressFullscreen();
+            return true;
+        });
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -401,16 +421,133 @@ public final class DeckOverlayService extends Service implements KeyDeckView.Lis
     public void onToggleFullscreen() {
         daemonClient.toggleFullscreen(resp -> mainHandler.post(() -> {
             fullscreenOverride = resp != null && resp.contains("full=1");
-            if (fullscreenOverride) {
-                attachRestorePill();
-            } else {
-                attachDeckWindow();
-                if (deckView != null) {
-                    deckView.setFullscreenActive(false);
-                    deckView.showBanner("VIEWPORT RESTORED");
-                }
+            daemonHideDeck = fullscreenOverride || daemonAllowlisted || isLandscape;
+            syncOverlayVisibility();
+            if (!fullscreenOverride && deckView != null) {
+                deckView.setFullscreenActive(false);
+                deckView.showBanner("VIEWPORT RESTORED");
             }
         }));
+    }
+
+    @Override
+    public void onLongPressFullscreen() {
+        String targetPkg = currentTopPkg;
+        if (targetPkg == null || targetPkg.isEmpty() || getPackageName().equals(targetPkg)) {
+            if (deckView != null) {
+                deckView.showBanner("HOLD FULL INSIDE AN APP");
+            }
+            return;
+        }
+        boolean nowAllowlisted = KeyDeckConfig.togglePersistentAllowlist(this, targetPkg);
+        daemonClient.setAllowlist(KeyDeckConfig.getEffectiveAllowlistCsv(this));
+        String shortName = targetPkg.contains(".")
+            ? targetPkg.substring(targetPkg.lastIndexOf('.') + 1)
+            : targetPkg;
+        String msg = nowAllowlisted
+            ? ("Always Fullscreen: " + shortName)
+            : ("KeyDeck Restored: " + shortName);
+        mainHandler.post(() -> {
+            if (deckView != null && !nowAllowlisted) {
+                deckView.showBanner(msg.toUpperCase());
+            } else {
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void syncOverlayVisibility() {
+        if (!KeyDeckConfig.isEnabled(this) || !Settings.canDrawOverlays(this)) {
+            removeDeckWindow();
+            removeRestorePill();
+            return;
+        }
+        if (isLandscape) {
+            removeDeckWindow();
+            removeRestorePill();
+            return;
+        }
+        if (daemonHideDeck || fullscreenOverride) {
+            if (daemonAllowlisted && !fullscreenOverride && KeyDeckConfig.isHardHiddenPackage(currentTopPkg)) {
+                removeDeckWindow();
+                removeRestorePill();
+            } else {
+                attachRestorePill();
+            }
+        } else {
+            attachDeckWindow();
+        }
+    }
+
+    private void startDaemonWatcher() {
+        if (watcherRunning) return;
+        watcherRunning = true;
+        watcherThread = new Thread(this::watcherLoop, "KeyDeckDaemonWatcher");
+        watcherThread.setDaemon(true);
+        watcherThread.start();
+    }
+
+    private void stopDaemonWatcher() {
+        watcherRunning = false;
+        Socket s = watcherSocket;
+        watcherSocket = null;
+        if (s != null) {
+            try {
+                s.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void watcherLoop() {
+        while (watcherRunning) {
+            try (Socket s = new Socket()) {
+                watcherSocket = s;
+                s.setTcpNoDelay(true);
+                s.connect(new InetSocketAddress(KeyDeckConfig.DAEMON_HOST, KeyDeckConfig.DAEMON_PORT), 500);
+                BufferedWriter out = new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8));
+                BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                out.write("WATCH\n");
+                out.flush();
+                String line;
+                while (watcherRunning && (line = in.readLine()) != null) {
+                    if (line.startsWith("EVENT ")) {
+                        handleDaemonEvent(line);
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                watcherSocket = null;
+            }
+            if (watcherRunning) {
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException ie) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private void handleDaemonEvent(String line) {
+        boolean hide = line.contains("hideDeck=1");
+        boolean full = line.contains("full=1");
+        boolean allow = line.contains("allow=1");
+        boolean land = line.contains("land=1");
+        String pkg = "";
+        int idx = line.indexOf("pkg=");
+        if (idx >= 0) {
+            pkg = line.substring(idx + 4).trim();
+        }
+        final String finalPkg = pkg;
+        mainHandler.post(() -> {
+            daemonHideDeck = hide;
+            fullscreenOverride = full;
+            daemonAllowlisted = allow;
+            isLandscape = land;
+            currentTopPkg = finalPkg;
+            syncOverlayVisibility();
+        });
     }
 
     @Override

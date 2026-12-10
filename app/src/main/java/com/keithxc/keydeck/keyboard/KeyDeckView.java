@@ -35,6 +35,7 @@ public final class KeyDeckView extends View {
         void onCursorStep(int direction);
         void onLetterShortcut(char upperLetter);
         void onToggleFullscreen();
+        default void onLongPressFullscreen() {}
         void onSwitchIme();
     }
 
@@ -226,7 +227,8 @@ public final class KeyDeckView extends View {
                     if (state.pressedBox.def.kind == KeyModel.Kind.DEL) {
                         handler.postDelayed(delRepeatRunnable, DEL_REPEAT_START_MS);
                     } else if (state.pressedBox.def.kind == KeyModel.Kind.CHAR
-                        || state.pressedBox.def.kind == KeyModel.Kind.SPACE) {
+                        || state.pressedBox.def.kind == KeyModel.Kind.SPACE
+                        || state.pressedBox.def.kind == KeyModel.Kind.FULL_TOGGLE) {
                         handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
                     }
                 }
@@ -334,6 +336,12 @@ public final class KeyDeckView extends View {
         if (state.pressedBox == null || state.trackpadDragging || state.cursorDragging) return;
         KeyModel.KeyDef def = state.pressedBox.def;
         longPressTriggered = true;
+
+        if (def.kind == KeyModel.Kind.FULL_TOGGLE) {
+            triggerHaptic(HapticFeedbackConstants.LONG_PRESS);
+            listener.onLongPressFullscreen();
+            return;
+        }
 
         if (def.kind == KeyModel.Kind.SPACE) {
             triggerHaptic(HapticFeedbackConstants.LONG_PRESS);
