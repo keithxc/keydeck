@@ -18,6 +18,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -38,7 +39,8 @@ import java.util.concurrent.Executors;
  * Tracks Android Multi-Resume top-resumed focus cleanly via onTopResumedActivityChanged
  * so HomeBridge never intercepts gestures or keystrokes while another mode=6 app is active.
  */
-public final class KeyDeckHomeActivity extends Activity implements HomeBridge.HomeReceiver {
+public final class KeyDeckHomeActivity extends Activity
+    implements HomeBridge.HomeReceiver, AlphabetWaveBar.Listener {
     private final AppIndex appIndex = new AppIndex();
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -53,6 +55,7 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     private TextView searchMetaView;
     private ScrollView appScroll;
     private LinearLayout contentContainer;
+    private AlphabetWaveBar waveBar;
 
     private String query = "";
     private int selectedIndex = 0;
@@ -60,6 +63,13 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     private final List<View> selectableViews = new ArrayList<>();
     private boolean indexLoaded = false;
     private boolean topResumed = false;
+
+    // Niagara-style right-edge scrubber state
+    private boolean scrubbingActive = false;
+    private boolean scrubLocked = false;
+    private boolean scrubCancelled = false;
+    private char activeLetter = 0;
+    private List<AppItem> activeLetterApps = null;
 
     private final Runnable clockTicker = new Runnable() {
         @Override
@@ -123,8 +133,9 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (!query.isEmpty()) {
+        if (!query.isEmpty() || activeLetter != 0) {
             query = "";
+            clearLetterMode();
             selectedIndex = 0;
             renderContent();
         }
@@ -141,7 +152,7 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
 
     @Override
     public void onBackPressed() {
-        if (!query.isEmpty()) {
+        if (!query.isEmpty() || activeLetter != 0) {
             onHomeClear();
         }
     }
@@ -214,15 +225,25 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         sblp.bottomMargin = 20;
         viewportContainer.addView(searchBar, sblp);
 
+        FrameLayout listHost = new FrameLayout(this);
         appScroll = new ScrollView(this);
         appScroll.setVerticalScrollBarEnabled(false);
         contentContainer = new LinearLayout(this);
         contentContainer.setOrientation(LinearLayout.VERTICAL);
-        contentContainer.setPadding(0, 0, 0, 28);
+        contentContainer.setPadding(0, 0, 86, 28);
         appScroll.addView(contentContainer, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ));
-        viewportContainer.addView(appScroll, new LinearLayout.LayoutParams(
+        listHost.addView(appScroll, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        waveBar = new AlphabetWaveBar(this, this);
+        listHost.addView(waveBar, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        viewportContainer.addView(listHost, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ));
 
@@ -239,7 +260,7 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
             .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top;
         int splitY = KeyDeckConfig.computeSplitY(this, displayH);
 
-        viewportContainer.setPadding(36, Math.max(statusTop + 12, 110), 36, 8);
+        viewportContainer.setPadding(30, Math.max(statusTop + 12, 110), 12, 8);
         ViewGroup.LayoutParams lp = viewportContainer.getLayoutParams();
         if (lp.height != splitY) {
             lp.height = splitY;
@@ -261,7 +282,12 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         loader.execute(() -> {
             appIndex.loadFast(getApplicationContext());
             indexLoaded = true;
-            runOnUiThread(this::renderContent);
+            runOnUiThread(() -> {
+                if (waveBar != null) {
+                    waveBar.setBuckets(appIndex.getLetterBuckets());
+                }
+                renderContent();
+            });
             appIndex.hydrateRemainingIcons(getApplicationContext());
             runOnUiThread(this::renderContent);
         });
@@ -272,11 +298,23 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
         selectableViews.clear();
         if (!indexLoaded) return;
 
-        if (query.isEmpty()) {
+        if (activeLetter != 0 && activeLetterApps != null) {
+            renderLetterFocus();
+        } else if (query.isEmpty()) {
             renderIdleHome();
         } else {
             renderSearchResults();
         }
+    }
+
+    private void renderLetterFocus() {
+        currentItems = new ArrayList<>(activeLetterApps);
+        clampSelection();
+        updateSearchBarUi(currentItems.size());
+        contentContainer.addView(HomeViews.makeScrubBanner(
+            this, activeLetter, currentItems.size(), scrubLocked, scrubCancelled
+        ));
+        renderCompactList(currentItems, 0);
     }
 
     private void renderIdleHome() {
@@ -312,61 +350,29 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     }
 
     private void renderIconGrid(List<AppItem> items, int baseIndex) {
-        int cols = 4;
-        LinearLayout row = null;
-        for (int i = 0; i < items.size(); i++) {
-            if (i % cols == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                );
-                rlp.bottomMargin = 14;
-                contentContainer.addView(row, rlp);
-            }
-            AppItem item = items.get(i);
-            int globalIdx = baseIndex + i;
-            View cell = HomeViews.makeGridCell(
-                this, item, appIndex.ensureIcon(this, item), globalIdx == selectedIndex, v -> launchApp(item)
-            );
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            clp.leftMargin = (i % cols == 0) ? 0 : 7;
-            clp.rightMargin = (i % cols == cols - 1) ? 0 : 7;
-            row.addView(cell, clp);
-            selectableViews.add(cell);
-        }
-        if (row != null && items.size() % cols != 0) {
-            for (int j = 0; j < cols - (items.size() % cols); j++) {
-                row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-            }
-        }
+        HomeViews.populateIconGrid(this, contentContainer, appIndex, items, baseIndex, selectedIndex, selectableViews, this::launchApp);
     }
 
     private void renderCompactList(List<AppItem> items, int baseIndex) {
-        for (int i = 0; i < items.size(); i++) {
-            AppItem item = items.get(i);
-            int globalIdx = baseIndex + i;
-            View rowView = HomeViews.makeListRow(
-                this, item, appIndex.ensureIcon(this, item), globalIdx == selectedIndex, v -> launchApp(item)
-            );
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            lp.bottomMargin = 10;
-            contentContainer.addView(rowView, lp);
-            selectableViews.add(rowView);
-        }
+        HomeViews.populateCompactList(this, contentContainer, appIndex, items, baseIndex, selectedIndex, selectableViews, this::launchApp);
     }
 
     private void updateSearchBarUi(int count) {
         boolean typing = !query.isEmpty();
-        searchBar.setBackground(HomeViews.makeRoundedBg(HomeViews.SURFACE, typing ? HomeViews.TEAL : HomeViews.BORDER, 28f));
+        boolean filteringLetter = activeLetter != 0;
+        searchBar.setBackground(HomeViews.makeRoundedBg(
+            HomeViews.SURFACE, (typing || filteringLetter) ? HomeViews.TEAL : HomeViews.BORDER, 28f
+        ));
         if (typing) {
             searchTextView.setText(query + "▏");
             searchTextView.setTextColor(HomeViews.TEXT_MAIN);
             searchMetaView.setText(count + "  ✕");
+        } else if (filteringLetter) {
+            searchTextView.setText("Index  [" + activeLetter + "]");
+            searchTextView.setTextColor(HomeViews.TEAL);
+            searchMetaView.setText(count + "  ✕");
         } else {
-            searchTextView.setText("Type to launch apps  ·  Hold A-Z");
+            searchTextView.setText("Type to search  ·  Slide right A-Z");
             searchTextView.setTextColor(HomeViews.TEXT_SUB);
             searchMetaView.setText(count > 0 ? (count + " APPS") : "");
         }
@@ -382,6 +388,7 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             startActivity(launch);
             query = "";
+            clearLetterMode();
             selectedIndex = 0;
             renderContent();
         } catch (Throwable ignored) {
@@ -419,6 +426,7 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     @Override
     public void onHomeChar(String text) {
         if (text == null || text.isEmpty()) return;
+        clearLetterMode();
         query = query + text;
         selectedIndex = 0;
         renderContent();
@@ -427,6 +435,10 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
 
     @Override
     public void onHomeDelete() {
+        if (activeLetter != 0) {
+            onHomeClear();
+            return;
+        }
         if (query.isEmpty()) return;
         query = query.substring(0, query.length() - 1);
         selectedIndex = 0;
@@ -435,8 +447,9 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
 
     @Override
     public void onHomeClear() {
-        if (query.isEmpty()) return;
+        if (query.isEmpty() && activeLetter == 0) return;
         query = "";
+        clearLetterMode();
         selectedIndex = 0;
         renderContent();
         appScroll.smoothScrollTo(0, 0);
@@ -471,5 +484,85 @@ public final class KeyDeckHomeActivity extends Activity implements HomeBridge.Ho
     @Override
     public void onHomeScroll(float vDelta) {
         appScroll.scrollBy(0, Math.round(-vDelta * 130f));
+    }
+
+    // --- AlphabetWaveBar.Listener (Niagara-style right-edge haptic wave scrubber) ---
+
+    @Override
+    public void onScrubUpdate(char letter, List<AppItem> bucketApps, int appIndex, boolean lockedLetter, boolean cancelled) {
+        boolean structureChanged = (!scrubbingActive || activeLetter != letter
+            || scrubLocked != lockedLetter || scrubCancelled != cancelled);
+        scrubbingActive = true;
+        scrubLocked = lockedLetter;
+        scrubCancelled = cancelled;
+        query = "";
+        activeLetter = letter;
+        activeLetterApps = bucketApps;
+        selectedIndex = appIndex;
+
+        if (structureChanged) {
+            renderContent();
+        } else {
+            updateRowSelectionFast(appIndex);
+        }
+        scrollSelectedIntoView();
+    }
+
+    @Override
+    public void onScrubCommit(AppItem app) {
+        clearLetterMode();
+        launchApp(app);
+    }
+
+    @Override
+    public void onScrubQuickTap(char letter, List<AppItem> bucketApps) {
+        scrubbingActive = false;
+        scrubLocked = false;
+        scrubCancelled = false;
+        query = "";
+        if (letter == AppIndex.SECTION_PINNED) {
+            clearLetterMode();
+            selectedIndex = 0;
+            renderContent();
+            appScroll.smoothScrollTo(0, 0);
+            return;
+        }
+        activeLetter = letter;
+        activeLetterApps = bucketApps;
+        selectedIndex = 0;
+        renderContent();
+        appScroll.scrollTo(0, 0);
+    }
+
+    @Override
+    public void onScrubCancel() {
+        clearLetterMode();
+        selectedIndex = 0;
+        renderContent();
+        appScroll.smoothScrollTo(0, 0);
+    }
+
+    private void clearLetterMode() {
+        scrubbingActive = false;
+        scrubLocked = false;
+        scrubCancelled = false;
+        activeLetter = 0;
+        activeLetterApps = null;
+    }
+
+    private void updateRowSelectionFast(int newIndex) {
+        for (int i = 0; i < selectableViews.size(); i++) {
+            View row = selectableViews.get(i);
+            boolean sel = (!scrubCancelled && i == newIndex);
+            row.setBackground(HomeViews.makeRoundedBg(
+                sel ? HomeViews.SURFACE_SEL : HomeViews.SURFACE,
+                sel ? HomeViews.TEAL : HomeViews.BORDER,
+                20f
+            ));
+            View tag = row.findViewWithTag("enter_tag");
+            if (tag != null) {
+                tag.setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
+            }
+        }
     }
 }

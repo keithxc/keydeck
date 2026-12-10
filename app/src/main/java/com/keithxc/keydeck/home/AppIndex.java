@@ -6,46 +6,70 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.drawable.Drawable;
+import android.icu.text.Transliterator;
 import com.keithxc.keydeck.core.KeyDeckConfig;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Fast installed-application index with prefix, initials, package, and Chinese/English
- * alias matching for BlackBerry / Spotlight style type-to-launch on KeyDeckHomeActivity.
+ * Fast installed-application index with native ICU Chinese Pinyin sorting, A-Z Niagara buckets,
+ * and prefix/initials/alias matching for KeyDeckHomeActivity.
  */
 public final class AppIndex {
+    public static final char SECTION_PINNED = '★';
+    public static final char SECTION_OTHER = '#';
+
     public static final class AppItem {
         public final String label;
         public final String packageName;
         public final ComponentName component;
         public volatile Drawable icon;
         public final char shortcutLetter; // 0 if none
+        public final char sectionChar;    // 'A'-'Z' or '#'
         final String labelLower;
+        final String sortKey;
         final String initials;
+        final String pinyinInitials;
         final String aliases;
 
         AppItem(String label, String packageName, ComponentName component, Drawable icon,
-                char shortcutLetter, String aliases) {
+                char shortcutLetter, String aliases, String latinized) {
             this.label = label;
             this.packageName = packageName;
             this.component = component;
             this.icon = icon;
             this.shortcutLetter = shortcutLetter;
             this.labelLower = label.toLowerCase(Locale.ROOT);
-            this.initials = extractInitials(labelLower);
             this.aliases = aliases;
+            String cleanLatin = sanitizeLatin(latinized);
+            this.sortKey = cleanLatin.isEmpty() ? this.labelLower : cleanLatin;
+            this.sectionChar = extractSectionChar(this.sortKey);
+            this.initials = extractInitials(this.labelLower);
+            this.pinyinInitials = extractInitials(this.sortKey);
+        }
+    }
+
+    public static final class LetterBucket {
+        public final char letter;
+        public final List<AppItem> apps;
+
+        LetterBucket(char letter, List<AppItem> apps) {
+            this.letter = letter;
+            this.apps = apps;
         }
     }
 
     private static final Map<String, String> ALIAS_MAP = new HashMap<>();
+    private static volatile Transliterator hanTransliterator;
+    private static volatile boolean transliteratorTried = false;
 
     static {
         ALIAS_MAP.put("com.tencent.mm", "wx weixin wechat 微信");
@@ -80,6 +104,7 @@ public final class AppIndex {
 
     private final List<AppItem> allApps = new ArrayList<>();
     private final List<AppItem> pinnedApps = new ArrayList<>();
+    private final List<LetterBucket> buckets = new ArrayList<>();
 
     public synchronized void loadFast(Context context) {
         PackageManager pm = context.getPackageManager();
@@ -116,14 +141,21 @@ public final class AppIndex {
                 }
             }
             String aliases = ALIAS_MAP.containsKey(pkg) ? ALIAS_MAP.get(pkg) : "";
-            AppItem item = new AppItem(label, pkg, new ComponentName(pkg, cls), icon, sc, aliases);
+            String latinized = toLatinSortKey(label);
+            AppItem item = new AppItem(label, pkg, new ComponentName(pkg, cls), icon, sc, aliases, latinized);
             loaded.add(item);
             if (!byPackage.containsKey(pkg)) {
                 byPackage.put(pkg, item);
             }
         }
 
-        Collections.sort(loaded, (a, b) -> a.labelLower.compareTo(b.labelLower));
+        Collections.sort(loaded, (a, b) -> {
+            int sa = a.sectionChar == SECTION_OTHER ? 0 : a.sectionChar;
+            int sb = b.sectionChar == SECTION_OTHER ? 0 : b.sectionChar;
+            if (sa != sb) return Integer.compare(sa, sb);
+            int cmp = a.sortKey.compareTo(b.sortKey);
+            return cmp != 0 ? cmp : a.labelLower.compareTo(b.labelLower);
+        });
 
         List<AppItem> pinned = new ArrayList<>();
         for (String pkg : pinnedOrder) {
@@ -137,6 +169,31 @@ public final class AppIndex {
         allApps.addAll(loaded);
         pinnedApps.clear();
         pinnedApps.addAll(pinned);
+        rebuildBuckets();
+    }
+
+    private void rebuildBuckets() {
+        buckets.clear();
+        if (!pinnedApps.isEmpty()) {
+            buckets.add(new LetterBucket(SECTION_PINNED, new ArrayList<>(pinnedApps)));
+        }
+        Map<Character, List<AppItem>> grouped = new LinkedHashMap<>();
+        for (AppItem item : allApps) {
+            List<AppItem> list = grouped.get(item.sectionChar);
+            if (list == null) {
+                list = new ArrayList<>();
+                grouped.put(item.sectionChar, list);
+            }
+            list.add(item);
+        }
+        if (grouped.containsKey(SECTION_OTHER)) {
+            buckets.add(new LetterBucket(SECTION_OTHER, grouped.get(SECTION_OTHER)));
+        }
+        for (char c = 'A'; c <= 'Z'; c++) {
+            if (grouped.containsKey(c)) {
+                buckets.add(new LetterBucket(c, grouped.get(c)));
+            }
+        }
     }
 
     public Drawable ensureIcon(Context context, AppItem item) {
@@ -167,6 +224,10 @@ public final class AppIndex {
         return new ArrayList<>(allApps);
     }
 
+    public synchronized List<LetterBucket> getLetterBuckets() {
+        return new ArrayList<>(buckets);
+    }
+
     public synchronized List<AppItem> filter(String rawQuery) {
         String q = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) {
@@ -182,7 +243,7 @@ public final class AppIndex {
         }
         Collections.sort(scored, Comparator
             .comparingInt((Scored s) -> -s.score)
-            .thenComparing(s -> s.item.labelLower));
+            .thenComparing(s -> s.item.sortKey));
 
         List<AppItem> result = new ArrayList<>(scored.size());
         for (Scored s : scored) {
@@ -197,13 +258,15 @@ public final class AppIndex {
             && Character.toLowerCase(item.shortcutLetter) == q.charAt(0)) {
             best = Math.max(best, 115);
         }
-        if (item.labelLower.equals(q)) {
+        if (item.labelLower.equals(q) || item.sortKey.equals(q)) {
             best = Math.max(best, 150);
         } else if (item.labelLower.startsWith(q)) {
             best = Math.max(best, 120);
-        } else if (item.initials.startsWith(q)) {
+        } else if (item.sortKey.startsWith(q)) {
+            best = Math.max(best, 108);
+        } else if (item.initials.startsWith(q) || item.pinyinInitials.startsWith(q)) {
             best = Math.max(best, 95);
-        } else if (item.labelLower.contains(q)) {
+        } else if (item.labelLower.contains(q) || item.sortKey.contains(q)) {
             best = Math.max(best, 70);
         }
 
@@ -224,6 +287,65 @@ public final class AppIndex {
             best = Math.max(best, 40);
         }
         return best;
+    }
+
+    private static String toLatinSortKey(String label) {
+        if (label == null || label.isEmpty()) return "";
+        boolean hasNonAscii = false;
+        for (int i = 0; i < label.length(); i++) {
+            if (label.charAt(i) > 127) {
+                hasNonAscii = true;
+                break;
+            }
+        }
+        if (!hasNonAscii) return label.toLowerCase(Locale.ROOT);
+        Transliterator tr = getHanTransliterator();
+        if (tr != null) {
+            try {
+                return tr.transliterate(label).toLowerCase(Locale.ROOT);
+            } catch (Throwable ignored) {
+            }
+        }
+        return label.toLowerCase(Locale.ROOT);
+    }
+
+    private static Transliterator getHanTransliterator() {
+        if (!transliteratorTried) {
+            transliteratorTried = true;
+            try {
+                hanTransliterator = Transliterator.getInstance("Han-Latin; Latin-ASCII");
+            } catch (Throwable ignored) {
+                hanTransliterator = null;
+            }
+        }
+        return hanTransliterator;
+    }
+
+    private static String sanitizeLatin(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        boolean lastSpace = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                sb.append(c);
+                lastSpace = false;
+            } else if (Character.isWhitespace(c) || c == '-' || c == '_') {
+                if (!lastSpace && sb.length() > 0) {
+                    sb.append(' ');
+                    lastSpace = true;
+                }
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private static char extractSectionChar(String sortKey) {
+        if (sortKey == null || sortKey.isEmpty()) return SECTION_OTHER;
+        char c = sortKey.charAt(0);
+        if (c >= 'a' && c <= 'z') return (char) (c - 'a' + 'A');
+        if (c >= 'A' && c <= 'Z') return c;
+        return SECTION_OTHER;
     }
 
     private static String extractInitials(String s) {

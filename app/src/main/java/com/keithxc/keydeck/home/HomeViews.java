@@ -111,6 +111,7 @@ final class HomeViews {
 
         if (selected) {
             TextView enterTag = new TextView(ctx);
+            enterTag.setTag("enter_tag");
             enterTag.setText("⏎");
             enterTag.setTextColor(TEAL);
             enterTag.setTextSize(18f);
@@ -120,6 +121,86 @@ final class HomeViews {
 
         row.setOnClickListener(click);
         return row;
+    }
+
+    static View makeScrubBanner(Context ctx, char letter, int count, boolean locked, boolean cancelled) {
+        LinearLayout bar = new LinearLayout(ctx);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(10, 6, 10, 16);
+
+        TextView big = new TextView(ctx);
+        big.setText(String.valueOf(letter));
+        big.setTextColor(cancelled ? TEXT_SUB : TEAL);
+        big.setTextSize(26f);
+        big.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        big.setPadding(0, 0, 22, 0);
+        bar.addView(big);
+
+        TextView meta = new TextView(ctx);
+        String hint = cancelled
+            ? "RELEASE TO CANCEL"
+            : (locked ? ("LOCKED  ·  " + count + " APPS  ·  RELEASE TO LAUNCH")
+                : (count + " APPS  ·  SLIDE LEFT TO PICK"));
+        meta.setText(hint);
+        meta.setTextColor(TEXT_SUB);
+        meta.setTextSize(11f);
+        meta.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        bar.addView(meta);
+        return bar;
+    }
+
+    interface AppClickHandler {
+        void onAppClick(AppItem item);
+    }
+
+    static void populateIconGrid(
+        Context ctx, LinearLayout container, AppIndex index, java.util.List<AppItem> items,
+        int baseIndex, int selectedIndex, java.util.List<View> outSelectable, AppClickHandler click
+    ) {
+        int cols = 4;
+        LinearLayout row = null;
+        for (int i = 0; i < items.size(); i++) {
+            if (i % cols == 0) {
+                row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                rlp.bottomMargin = 14;
+                container.addView(row, rlp);
+            }
+            AppItem item = items.get(i);
+            View cell = makeGridCell(ctx, item, index.ensureIcon(ctx, item), (baseIndex + i) == selectedIndex,
+                v -> click.onAppClick(item));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            clp.leftMargin = (i % cols == 0) ? 0 : 7;
+            clp.rightMargin = (i % cols == cols - 1) ? 0 : 7;
+            row.addView(cell, clp);
+            outSelectable.add(cell);
+        }
+        if (row != null && items.size() % cols != 0) {
+            for (int j = 0; j < cols - (items.size() % cols); j++) {
+                row.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+            }
+        }
+    }
+
+    static void populateCompactList(
+        Context ctx, LinearLayout container, AppIndex index, java.util.List<AppItem> items,
+        int baseIndex, int selectedIndex, java.util.List<View> outSelectable, AppClickHandler click
+    ) {
+        for (int i = 0; i < items.size(); i++) {
+            AppItem item = items.get(i);
+            View rowView = makeListRow(ctx, item, index.ensureIcon(ctx, item), (baseIndex + i) == selectedIndex,
+                v -> click.onAppClick(item));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            lp.bottomMargin = 10;
+            container.addView(rowView, lp);
+            outSelectable.add(rowView);
+        }
     }
 
     static View makeWebSearchRow(Context ctx, String query, View.OnClickListener click) {

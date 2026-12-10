@@ -10,7 +10,7 @@ import java.util.Map;
  * Shared configuration, geometry defaults, and Unihertz Titan 2 style A-Z shortcut bindings.
  */
 public final class KeyDeckConfig {
-    public static final String VERSION = "0.4.2";
+    public static final String VERSION = "0.4.3";
     public static final String PREFS_NAME = "keydeck_prefs";
     public static final String DAEMON_HOST = "127.0.0.1";
     public static final int DAEMON_PORT = 42917;
@@ -39,13 +39,21 @@ public final class KeyDeckConfig {
 
     public static final String DEFAULT_ALLOWLIST_CSV =
         "com.keithxc.keydeck,"
+            + "android,"
             + "com.android.settings,"
+            + "com.android.intentresolver,"
+            + "com.android.credentialmanager,"
+            + "com.android.keychain,"
+            + "com.google.android.packageinstaller,"
+            + "com.android.packageinstaller,"
             + "com.sec.android.app.camera,"
             + "com.samsung.android.app.galaxyraw,"
             + "com.samsung.android.ardrawing,"
             + "com.samsung.android.imageenhancer,"
             + "com.samsung.android.visionintelligence,"
             + "com.samsung.android.app.sketchbook,"
+            + "com.samsung.android.app.sharelive,"
+            + "com.samsung.android.samsungpassautofill,"
             + "com.samsung.knox.securefolder,"
             + "com.samsung.android.spay,"
             + "com.google.android.permissioncontroller,"
@@ -61,12 +69,20 @@ public final class KeyDeckConfig {
     private static final java.util.Set<String> HARD_HIDE_PILL_PKGS = new java.util.HashSet<>(
         java.util.Arrays.asList(
             "com.keithxc.keydeck",
+            "android",
             "com.android.settings",
+            "com.android.intentresolver",
+            "com.android.credentialmanager",
+            "com.android.keychain",
+            "com.google.android.packageinstaller",
+            "com.android.packageinstaller",
             "com.sec.android.app.camera",
             "com.samsung.android.app.galaxyraw",
             "com.samsung.android.ardrawing",
             "com.samsung.android.imageenhancer",
             "com.samsung.android.visionintelligence",
+            "com.samsung.android.app.sharelive",
+            "com.samsung.android.samsungpassautofill",
             "com.samsung.knox.securefolder",
             "com.samsung.android.spay",
             "com.google.android.permissioncontroller",
