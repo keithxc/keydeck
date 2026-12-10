@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>KeyDeck — Software Cosplaying as a BlackBerry Keyboard for Android</title>
+  <meta name="description" content="Open-source (GPL-3.0) non-root permanent QWERTY keyboard deck, kernel /dev/uhid physical keyboard emulator, and Display-0 mode=6 upper app viewport for Android." />
+  <meta property="og:title" content="KeyDeck — Software Cosplaying as a Physical Keyboard for Android" />
+  <meta property="og:description" content="Permanent lower QWERTY deck, /dev/uhid physical keyboard emulation, Titan 2 touchpad scrolling, and Niagara-style wave launcher — no root required." />
+  <meta property="og:image" content="https://keithxc.github.io/keydeck/assets/hero-chrome-mode6.webp" />
+  <meta property="og:url" content="https://keithxc.github.io/keydeck/" />
+  <link rel="icon" type="image/svg+xml" href="assets/keydeck-icon.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#top">
+        <img src="assets/keydeck-icon.svg" width="32" height="32" alt="" />
+        <span>KeyDeck</span>
+        <span class="brand-ver">v0.5.0</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#simulator" data-i18n="nav.simulator">How It Works</a>
+        <a href="#limits" data-i18n="nav.limits">Honest Limits</a>
+        <a href="#gallery" data-i18n="nav.gallery">Screenshots</a>
+        <a href="#install" data-i18n="nav.install">Try It</a>
+      </nav>
+      <div class="controls">
+        <button id="langToggle" class="chip-btn" type="button" aria-label="Switch language">繁中</button>
+        <button id="themeToggle" class="chip-btn" type="button" aria-label="Toggle color scheme">☾ Dark</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="wrap hero-grid">
+        <div>
+          <p class="eyebrow" data-i18n="hero.eyebrow">Non-Root Android · Software Cosplaying as Hardware · GPL-3.0</p>
+          <h1>
+            <span data-i18n="hero.titleLead">Software cosplaying as a </span>
+            <em data-i18n="hero.titleAccent">BlackBerry keyboard on your glass slab.</em>
+          </h1>
+          <p class="hero-lead" data-i18n="hero.lead">
+            KeyDeck splits a tall Android phone in two: your foreground app lives cleanly in the upper 67% Display-0 viewport, while a permanent lower QWERTY deck emulates a real Linux /dev/uhid physical keyboard. No root, no unlocked bootloader — and when Android refuses (Recents, Settings, Camera), it steps aside honestly.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/keithxc/keydeck/releases/latest" rel="noopener noreferrer" data-i18n="hero.download">Download APK (v0.5.0)</a>
+            <a class="btn btn-secondary" href="https://github.com/keithxc/keydeck" rel="noopener noreferrer" data-i18n="hero.github">GitHub Source</a>
+            <a class="btn btn-secondary" href="https://keithxc.github.io/" data-i18n="hero.hub">More by KeithMo ↗</a>
+          </div>
+          <ul class="stat-strip">
+            <li><strong>177 / 200</strong><span data-i18n="stat.1">Installed S24U apps in mode=6</span></li>
+            <li><strong>uid=2000</strong><span data-i18n="stat.2">No root · ADB / Shizuku shell</span></li>
+            <li><strong>/dev/uhid</strong><span data-i18n="stat.3">Real kernel HID keyboard input</span></li>
+          </ul>
+        </div>
+
+        <div class="hero-stage">
+          <button class="stage-frame-btn" type="button" data-lightbox aria-label="Enlarge live preview screenshot">
+            <img id="stageImg" src="assets/hero-chrome-mode6.webp" width="840" height="1050" fetchpriority="high" alt="Chrome confined cleanly to upper 67% (mode=6) with KeyDeck permanent lower QWERTY keyboard on Galaxy S24 Ultra" />
+          </button>
+          <div class="stage-tabs" role="group" aria-label="Switch live preview mode">
+            <button class="stage-tab" type="button" aria-pressed="true">mode=6</button>
+            <button class="stage-tab" type="button" aria-pressed="false">Wave Home</button>
+            <button class="stage-tab" type="button" aria-pressed="false">/dev/uhid</button>
+            <button class="stage-tab" type="button" aria-pressed="false">System App</button>
+            <button class="stage-tab" type="button" aria-pressed="false">Recents</button>
+            <button class="stage-tab" type="button" aria-pressed="false">Auto Gboard</button>
+          </div>
+          <p id="stageCaption" class="stage-caption"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="feat.kicker">Feature Breakdown</span>
+          <h2 data-i18n="feat.title">An unashamedly over-engineered keyboard that refuses to hide</h2>
+          <p class="section-sub" data-i18n="feat.sub">Inspired by BlackBerry Passport / KEY2 and Unihertz Titan 2, stress-tested across 200 real apps on Samsung Galaxy S24 Ultra (Android 17 / One UI 9.0).</p>
+        </div>
+        <div class="card-grid">
+          <article class="card reveal">
+            <span class="card-tag">WINDOW ORGANIZER</span>
+            <h3 data-i18n="f1.title">Display-0 Native mode=6 Viewport</h3>
+            <p data-i18n="f1.desc">Confines foreground apps to exact upper bounds via IWindowOrganizerController — zero Freeform title bar chrome, native FLAG_SECURE, native 120Hz VRR, and intact bottom nav bars.</p>
+          </article>
+          <article class="card reveal">
+            <span class="card-tag">LINUX KERNEL HID</span>
+            <h3 data-i18n="f2.title">/dev/uhid Virtual Physical Keyboard</h3>
+            <p data-i18n="f2.desc">Registers a real kernel HID Bluetooth keyboard so Gboard, Fcitx5, or Rime switch into physical-keyboard mode automatically: slim candidate bar, Xiaohe Shuangpin, Ctrl+C/V/L, Esc, Tab, and arrows.</p>
+          </article>
+          <article class="card reveal">
+            <span class="card-tag">TITAN 2 GESTURES</span>
+            <h3 data-i18n="f3.title">Capacitive Keyboard-Surface Scroll</h3>
+            <p data-i18n="f3.desc">Swipe right across the QWERTY keys to scroll the upper browser, feed, or terminal with inertial fling, and slide across the Spacebar for tactile haptic cursor scrubbing.</p>
+          </article>
+          <article class="card reveal">
+            <span class="card-tag">OLED LAUNCHER</span>
+            <h3 data-i18n="f4.title">Keyboard Home + Niagara Wave Rail</h3>
+            <p data-i18n="f4.desc">Type any letters directly on Home for 0ms Spotlight filtering (with ICU Pinyin grouping &amp; aliases), or scrub the right-edge Gaussian A–Z wave rail with linear-motor haptics.</p>
+          </article>
+          <article class="card reveal">
+            <span class="card-tag">ZERO STRANDING</span>
+            <h3 data-i18n="f5.title">Auto-Detach UHID → Native Gboard</h3>
+            <p data-i18n="f5.desc">Whenever KeyDeck hides itself (Settings, SAF file picker, manual FULL mode, or landscape), it cleanly detaches /dev/uhid so full native Gboard pops right up when you tap a text field.</p>
+          </article>
+          <article class="card reveal">
+            <span class="card-tag">PER-APP ESCAPE</span>
+            <h3 data-i18n="f6.title">Hold FULL Allowlist &amp; ⌨ DECK Pill</h3>
+            <p data-i18n="f6.desc">Long-press FULL in any video or game app to remember permanent fullscreen, and tap the subtle corner ⌨ DECK pill whenever you want your hardware-cosplay keyboard back.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="simulator">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="sim.kicker">Interactive Mental Model</span>
+          <h2 data-i18n="sim.title">How software pretends to be hardware (and when it backs off)</h2>
+          <p class="section-sub" data-i18n="sim.sub">Switch scenarios below to see how KeyDeck coordinates Display-0 windowing, /dev/uhid attachment, and native Gboard handoff.</p>
+        </div>
+        <div class="sim-box">
+          <div class="sim-controls" role="group" aria-label="Simulation scenarios">
+            <button class="sim-mode" type="button" data-sim="mode6" aria-pressed="true">
+              <strong>1. Normal &amp; System Apps (mode=6)</strong>
+              <span>Chrome, Termux, WeChat, Gallery, Calculator, Clock — 177/200 apps</span>
+            </button>
+            <button class="sim-mode" type="button" data-sim="settings" aria-pressed="false">
+              <strong>2. Tapjack-Protected System Surfaces</strong>
+              <span>Settings, SAF File Picker, Permission &amp; Package Installer dialogs</span>
+            </button>
+            <button class="sim-mode" type="button" data-sim="camera" aria-pressed="false">
+              <strong>3. Hard-Refused Surfaces</strong>
+              <span>Recents Overview, Samsung Camera, AR Drawing, Smart Switch, Pay</span>
+            </button>
+          </div>
+          <div class="sim-monitor" aria-live="polite">
+            <div id="simViewport" class="sim-viewport">
+              <div>
+                <div id="simBadges" class="sim-badge-row"></div>
+                <h3 id="simTitle" style="margin:12px 0 6px;font-size:1.02rem;"></h3>
+                <p id="simBody" style="margin:0;font-size:0.88rem;color:#9eb0c4;"></p>
+              </div>
+              <div id="simTyped" class="sim-typed">$ echo keydeck█</div>
+            </div>
+            <div id="simDeck" class="sim-deck">
+              <div class="sim-keys">
+                <button type="button" data-key="q">q</button><button type="button" data-key="w">w</button>
+                <button type="button" data-key="e">e</button><button type="button" data-key="r">r</button>
+                <button type="button" data-key="t">t</button><button type="button" data-key="y">y</button>
+                <button type="button" data-key="u">u</button><button type="button" data-key="i">i</button>
+                <button type="button" data-key="o">o</button><button type="button" data-key="p">p</button>
+                <button type="button" data-key="k">k</button><button type="button" data-key="d">d</button>
+                <button type="button" data-key=" ">_</button><button type="button" data-key="BS">⌫</button>
+                <button type="button" data-key="CLR">CLR</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="limits">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="lim.kicker">Honest Compatibility · 200-App Audit</span>
+          <h2 data-i18n="lim.title">What software simply cannot fake without root</h2>
+          <p class="section-sub" data-i18n="lim.sub">Full 200-app live sweep on Galaxy S24 Ultra (Android 17 / One UI 9.0). No marketing fluff — here is the exact boundary.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Surface / Category</th>
+                <th>Behavior in KeyDeck v0.5.0</th>
+                <th>Why (Technical Reality)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>177 / 200 Normal &amp; System Apps</strong><br />Chrome, Termux, WeChat, X, Telegram, Obsidian, Gallery, Files, Clock, Calendar, Calculator, DeskPort, Silex</td>
+                <td><span class="pill-ok">mode=6 + Fixed Deck</span></td>
+                <td>Resizes cleanly to upper 67% on Display 0; background fullscreen tasks are reordered below Home so zero overlay poisoning occurs.</td>
+              </tr>
+              <tr>
+                <td><strong>Recents / Task Switcher</strong><br />One UI / AOSP Overview</td>
+                <td><span class="pill-honest">Auto-Hide Fullscreen</span></td>
+                <td><code>mActivityType=recents</code> is owned by the system launcher; KeyDeck hides the deck so cards &amp; Close All stay unobstructed.</td>
+              </tr>
+              <tr>
+                <td><strong>System Settings, SAF Files, Permissions, Share, STK</strong><br /><code>com.android.settings</code>, <code>documentsui</code>, <code>permissioncontroller</code></td>
+                <td><span class="pill-honest">Auto-Full + Native Gboard</span></td>
+                <td>Protected by <code>HIDE_NON_SYSTEM_OVERLAY_WINDOWS</code>. Non-root <code>uid=2000</code> can draw via SurfaceFlinger, but Android 17 blocks touch channels (<code>INPUT_CONSUMER</code>), so KeyDeck steps aside &amp; detaches UHID for native Gboard.</td>
+              </tr>
+              <tr>
+                <td><strong>Samsung Camera, AR Drawing, Smart Switch, Samsung Pay</strong></td>
+                <td><span class="pill-honest">Auto-Hide Fullscreen</span></td>
+                <td>Actively refuse Multi-Window inside OEM/app code (e.g. One UI "Cannot use in Multi Window" toast).</td>
+              </tr>
+              <tr>
+                <td><strong>Biometric / App Lock</strong><br />Google Wallet, Telegram Lock, Ente Auth, X-plore</td>
+                <td><span class="pill-ok">Native Unlock → mode=6</span></td>
+                <td><code>BiometricPromptRoot</code> renders above KeyDeck (<code>mBaseLayer=181000 &gt; 111000</code>); once unlocked, the app immediately runs in <code>mode=6</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>Google Play Distribution</strong></td>
+                <td><span class="pill-honest">GitHub Releases Only</span></td>
+                <td>Relies on privileged ADB/Shizuku <code>uid=2000</code> hidden APIs &amp; <code>/dev/uhid</code>, which do not fit Google Play policy — open-sourced under GPL-3.0 instead.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="gallery">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="gal.kicker">Real S24 Ultra Captures</span>
+          <h2 data-i18n="gal.title">Every screenshot is live from a non-rooted phone</h2>
+          <p class="section-sub" data-i18n="gal.sub">Click any frame to open the native full-size lightbox (press Esc or tap backdrop to dismiss).</p>
+        </div>
+        <div class="gallery-grid">
+          <figure class="shot-card reveal">
+            <button class="shot-btn" type="button" data-lightbox>
+              <img src="assets/feature-wave-home.webp" width="720" height="900" loading="lazy" alt="KeyDeck OLED Home Launcher with Niagara-style Gaussian A–Z haptic wave scrubber" />
+            </button>
+            <figcaption>Niagara-style right-edge haptic A–Z wave scrubber + OLED Home Launcher.</figcaption>
+          </figure>
+          <figure class="shot-card reveal">
+            <button class="shot-btn" type="button" data-lightbox>
+              <img src="assets/feature-uhid-termux.webp" width="720" height="900" loading="lazy" alt="Termux receiving real /dev/uhid physical keyboard input, Spacebar cursor scrubbing, and Ctrl+L" />
+            </button>
+            <figcaption>Kernel <code>/dev/uhid</code> physical keyboard typing in Termux + Spacebar cursor scrubbing.</figcaption>
+          </figure>
+          <figure class="shot-card reveal">
+            <button class="shot-btn" type="button" data-lightbox>
+              <img src="assets/feature-calculator.webp" width="720" height="900" loading="lazy" alt="Samsung Calculator resized cleanly in mode=6 above the permanent KeyDeck keyboard" />
+            </button>
+            <figcaption>Samsung Calculator (and Gallery, Clock, Files) resizing cleanly above KeyDeck.</figcaption>
+          </figure>
+          <figure class="shot-card reveal">
+            <button class="shot-btn" type="button" data-lightbox>
+              <img src="assets/feature-recents-autohide.webp" width="720" height="900" loading="lazy" alt="One UI Recents overview cleanly visible with KeyDeck auto-hidden" />
+            </button>
+            <figcaption>One UI Recents automatically hides the deck so cards &amp; buttons stay clear.</figcaption>
+          </figure>
+          <figure class="shot-card reveal">
+            <button class="shot-btn" type="button" data-lightbox>
+              <img src="assets/feature-gboard-handoff.webp" width="720" height="900" loading="lazy" alt="SAF Files search popping up full native Gboard after KeyDeck auto-detaches /dev/uhid" />
+            </button>
+            <figcaption>Auto-detach <code>/dev/uhid</code> in allowlisted apps → full native Gboard pops up.</figcaption>
+          </figure>
+          <figure class="shot-card reveal">
+            <button class="shot-btn" type="button" data-lightbox>
+              <img src="assets/feature-deck-restore.webp" width="720" height="900" loading="lazy" alt="Chrome fullscreen mode with corner DECK restore pill snapping back to mode=6" />
+            </button>
+            <figcaption>1-tap <code>FULL</code> fullscreen mode with the corner <code>⌨ DECK</code> restore pill.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="inst.kicker">Open Source · Try It Yourself</span>
+          <h2 data-i18n="inst.title">Run on your Android phone in 3 commands</h2>
+          <p class="section-sub" data-i18n="inst.sub">GPL-3.0 open source. Requires USB Debugging (ADB) or Wireless Debugging — zero root, and 1-command clean teardown restores everything.</p>
+        </div>
+        <div class="code-grid">
+          <div class="code-card">
+            <div class="code-head">
+              <h3>Build, Install &amp; Launch (ADB)</h3>
+              <button class="chip-btn" type="button" data-copy="cmdBuild">Copy</button>
+            </div>
+            <pre id="cmdBuild">git clone https://github.com/keithxc/keydeck.git
+cd keydeck
+./scripts/build-and-run.sh --deploy --set-home</pre>
+          </div>
+          <div class="code-card">
+            <div class="code-head">
+              <h3>Clean Stop &amp; Restore Everything</h3>
+              <button class="chip-btn" type="button" data-copy="cmdStop">Copy</button>
+            </div>
+            <pre id="cmdStop"># Restores all windows to fullscreen, original Home &amp; IME
+./scripts/stop-keydeck.sh
+
+# Run host JVM test suite (63 unit tests)
+./scripts/test-jvm.sh</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p style="margin:0;">KeyDeck v0.5.0 · Open Source (GPL-3.0) · Built by <a href="https://keithxc.github.io/">KeithMo</a> · Zero telemetry, zero cookies.</p>
+      <div class="footer-links">
+        <a href="https://keithxc.github.io/">KeithMo Portfolio</a>
+        <a href="https://github.com/keithxc/keydeck" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/keithxc/keydeck/releases/latest" rel="noopener noreferrer">Releases</a>
+        <a href="https://x.com/HatarXx" rel="noopener noreferrer">X (@HatarXx)</a>
+        <a href="https://www.threads.com/@keitherhao" rel="noopener noreferrer">Threads (@keitherhao)</a>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="lightbox" class="lightbox" closedby="any" aria-labelledby="lightboxCaption">
+    <div class="lightbox-bar">
+      <p id="lightboxCaption">Preview</p>
+      <button id="lightboxClose" class="chip-btn" type="button">Close ✕</button>
+    </div>
+    <img id="lightboxImg" src="" alt="" />
+  </dialog>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

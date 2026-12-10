@@ -8,7 +8,8 @@ MYGIT_ROOT="$(cd "$REPO_ROOT/.." && pwd)"
 MODE="inspect"
 SPLIT_Y="2120"
 SERIAL=""
-ANDROID_SDK="${ANDROID_SDK_ROOT:-/Volumes/mm4_2t/data/android/sdk}"
+ANDROID_SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+[[ -d "$ANDROID_SDK" ]] || ANDROID_SDK="$HOME/Android/Sdk"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -40,8 +41,12 @@ if [[ -z "$PLATFORM_JAR" || -z "$D8_BIN" ]]; then
   exit 1
 fi
 
-BUILD_EXPORTS="$(python3 "$MYGIT_ROOT/tools/build-paths.py" --project keydeck --checkout "$REPO_ROOT" --task adb-probe --shell)"
-eval "$BUILD_EXPORTS"
+if [[ -f "$MYGIT_ROOT/tools/build-paths.py" ]]; then
+  BUILD_EXPORTS="$(python3 "$MYGIT_ROOT/tools/build-paths.py" --project keydeck --checkout "$REPO_ROOT" --task adb-probe --shell)"
+  eval "$BUILD_EXPORTS"
+else
+  MYGIT_WORK_DIR="${KEYDECK_BUILD_ROOT:-${TMPDIR:-/tmp}/keydeck-build}/probe-work"
+fi
 
 WORK_DIR="$MYGIT_WORK_DIR/probe-dex"
 CLASSES_DIR="$WORK_DIR/classes"

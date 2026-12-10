@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ANDROID_SDK="${ANDROID_SDK_ROOT:-/Volumes/mm4_2t/data/android/sdk}"
+ANDROID_SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+[[ -d "$ANDROID_SDK" ]] || ANDROID_SDK="$HOME/Android/Sdk"
 ADB="$ANDROID_SDK/platform-tools/adb"
+[[ -x "$ADB" ]] || ADB="$(command -v adb)"
 SERIAL=""
 
 while [[ $# -gt 0 ]]; do

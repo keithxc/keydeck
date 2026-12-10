@@ -5,10 +5,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 MYGIT_ROOT="$(cd "$REPO_ROOT/.." && pwd)"
 
-ANDROID_SDK="${ANDROID_SDK_ROOT:-/Volumes/mm4_2t/data/android/sdk}"
+detect_sdk() {
+  for candidate in "${ANDROID_SDK_ROOT:-}" "${ANDROID_HOME:-}" "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do
+    if [[ -n "$candidate" && -d "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ANDROID_SDK="$(detect_sdk || true)"
 DEPLOY=0
 SERIAL=""
-SPLIT_Y="2090"
+SPLIT_Y=""
 ACTIVATE_IME=0
 SET_HOME=0
 
@@ -44,8 +54,15 @@ for tool in "$AAPT2" "$D8" "$ZIPALIGN" "$APKSIGNER" "$PLATFORM_JAR"; do
   fi
 done
 
-BUILD_EXPORTS="$(python3 "$MYGIT_ROOT/tools/build-paths.py" --project keydeck --checkout "$REPO_ROOT" --task dev --shell)"
-eval "$BUILD_EXPORTS"
+if [[ -f "$MYGIT_ROOT/tools/build-paths.py" ]]; then
+  BUILD_EXPORTS="$(python3 "$MYGIT_ROOT/tools/build-paths.py" --project keydeck --checkout "$REPO_ROOT" --task dev --shell)"
+  eval "$BUILD_EXPORTS"
+else
+  BUILD_BASE="${KEYDECK_BUILD_ROOT:-${TMPDIR:-/tmp}/keydeck-build}"
+  MYGIT_WORK_DIR="$BUILD_BASE/work"
+  MYGIT_CACHE_DIR="$BUILD_BASE/cache"
+  MYGIT_DIST_DIR="$BUILD_BASE/dist"
+fi
 
 WORK="$MYGIT_WORK_DIR/apk-build"
 RES_OUT="$WORK/res-flat"
@@ -133,7 +150,16 @@ pm grant com.keithxc.keydeck android.permission.POST_NOTIFICATIONS 2>/dev/null |
 ime enable com.keithxc.keydeck/.ime.KeyDeckImeService
 "
 
-echo "[Deploy] Restarting KeyDeckDaemon (uid=2000)..."
+if [[ -z "$SPLIT_Y" ]]; then
+  DISP_H="$("$ADB" "${ADB_ARGS[@]}" shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n 1 | cut -dx -f2 | tr -d '\r')"
+  if [[ -n "$DISP_H" && "$DISP_H" -gt 1000 ]]; then
+    SPLIT_Y=$(( DISP_H * 67 / 100 ))
+  else
+    SPLIT_Y="2090"
+  fi
+fi
+
+echo "[Deploy] Restarting KeyDeckDaemon (uid=2000, split-y=${SPLIT_Y})..."
 "$ADB" "${ADB_ARGS[@]}" shell '
 if [ -f /data/local/tmp/keydeck_daemon.pid ]; then
   kill "$(cat /data/local/tmp/keydeck_daemon.pid)" 2>/dev/null || true

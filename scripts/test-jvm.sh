@@ -7,8 +7,15 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-BUILD_EXPORTS="$(python3 ../tools/build-paths.py --project keydeck --checkout "$PWD" --task sprint-dec12 --shell)" || exit 1
-eval "$BUILD_EXPORTS"
+if [[ -f "../tools/build-paths.py" ]]; then
+  BUILD_EXPORTS="$(python3 ../tools/build-paths.py --project keydeck --checkout "$PWD" --task jvm-tests --shell)" || exit 1
+  eval "$BUILD_EXPORTS"
+else
+  BUILD_BASE="${KEYDECK_BUILD_ROOT:-${TMPDIR:-/tmp}/keydeck-build}"
+  MYGIT_WORK_DIR="$BUILD_BASE/work"
+  MYGIT_LOGS_DIR="$BUILD_BASE/logs"
+  MYGIT_CACHE_DIR="$BUILD_BASE/cache"
+fi
 
 mkdir -p "$MYGIT_WORK_DIR" "$MYGIT_LOGS_DIR" "$MYGIT_CACHE_DIR/host-jars"
 WORK="$(mktemp -d "$MYGIT_WORK_DIR/host-jvm.XXXXXX")"
@@ -27,7 +34,8 @@ CACHE="$MYGIT_CACHE_DIR/host-jars"
   for OPTION in "${JVM[@]}"; do COMPILER+=("-J$OPTION"); done
   COMPILER+=(-encoding UTF-8 -source 11 -target 11 -Xlint:-options)
 
-  ANDROID_SDK="${ANDROID_SDK_ROOT:-/Volumes/mm4_2t/data/android/sdk}"
+  ANDROID_SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+  [[ -d "$ANDROID_SDK" ]] || ANDROID_SDK="$HOME/Android/Sdk"
   PLATFORM_JAR="$(ls -1 "$ANDROID_SDK"/platforms/android-*/android.jar | sort -V | tail -n 1)"
   echo "Android API jar: $PLATFORM_JAR"
 
