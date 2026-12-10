@@ -417,9 +417,15 @@ final class ViewportController {
     }
 
     private static boolean isHomeOrRecents(Object taskInfo) {
+        String pkg = extractPackageName(taskInfo);
         String topClass = extractTopClassName(taskInfo);
-        if (topClass.endsWith(".ui.MainActivity") && "com.keithxc.keydeck".equals(extractPackageName(taskInfo))) {
-            return false;
+        if ("com.keithxc.keydeck".equals(pkg)) {
+            if (topClass.endsWith(".home.KeyDeckHomeActivity")) {
+                return true;
+            }
+            if (topClass.endsWith(".ui.MainActivity")) {
+                return false;
+            }
         }
         String s = taskInfo.toString();
         return s.contains("mActivityType=home") || s.contains("mActivityType=recents");

@@ -142,17 +142,20 @@ public final class KeyDeckView extends View {
         if (w <= 0 || h <= 0) return;
 
         boolean gboard = state.gboardStyle;
-        float bottomChin = Math.max(navBarInsetPx, KeyDeckConfig.MIN_IME_CHIN_PX);
+        float density = getResources().getDisplayMetrics().density;
+        float minChin = Math.min(KeyDeckConfig.MIN_IME_CHIN_PX, Math.round(44f * density));
+        float bottomChin = Math.max(navBarInsetPx, minChin);
         float usableH = Math.max(300f, h - bottomChin);
-        float topPadding = gboard ? 10f : 8f;
-        float statusBarH = gboard ? 22f : 34f;
-        float utilH = Math.max(90f, usableH * 0.12f);
-        float keyAreaTop = topPadding + statusBarH + utilH + (gboard ? 16f : 10f);
-        float keyAreaH = usableH - keyAreaTop - (gboard ? 12f : 8f);
+        float hScale = clamp(h / 1030f, 0.62f, 1.0f);
+        float topPadding = (gboard ? 10f : 8f) * hScale;
+        float statusBarH = (gboard ? 22f : 34f) * hScale;
+        float utilH = Math.max(62f, usableH * 0.12f);
+        float keyAreaTop = topPadding + statusBarH + utilH + (gboard ? 16f : 10f) * hScale;
+        float keyAreaH = usableH - keyAreaTop - (gboard ? 12f : 8f) * hScale;
         float rowH = keyAreaH / 4.0f;
-        float sidePad = gboard ? 18f : 14f;
-        float gapX = gboard ? 16f : 10f;
-        float gapY = gboard ? 28f : 12f;
+        float sidePad = (gboard ? 18f : 14f) * hScale;
+        float gapX = (gboard ? 16f : 10f) * hScale;
+        float gapY = (gboard ? 28f : 12f) * hScale;
 
         layoutRow(utilRow, sidePad, w - sidePad, topPadding + statusBarH, utilH - 4f, gboard ? 6f : 8f, true);
         fretYs[0] = keyAreaTop - 5f;

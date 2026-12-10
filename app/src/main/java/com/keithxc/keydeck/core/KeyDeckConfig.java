@@ -10,7 +10,7 @@ import java.util.Map;
  * Shared configuration, geometry defaults, and Unihertz Titan 2 style A-Z shortcut bindings.
  */
 public final class KeyDeckConfig {
-    public static final String VERSION = "0.4.4";
+    public static final String VERSION = "0.4.5";
     public static final String PREFS_NAME = "keydeck_prefs";
     public static final String DAEMON_HOST = "127.0.0.1";
     public static final int DAEMON_PORT = 42917;
@@ -47,9 +47,15 @@ public final class KeyDeckConfig {
             + "com.android.connectivity.resources,"
             + "com.google.android.connectivity.resources,"
             + "com.android.keychain,"
+            + "com.android.stk,"
+            + "com.android.stk2,"
+            + "com.google.android.documentsui,"
+            + "com.android.documentsui,"
             + "com.google.android.packageinstaller,"
             + "com.android.packageinstaller,"
             + "com.osp.app.signin,"
+            + "com.android.camera2,"
+            + "com.google.android.GoogleCamera,"
             + "com.sec.android.app.camera,"
             + "com.sec.android.easyMover,"
             + "com.samsung.android.app.galaxyraw,"
@@ -81,9 +87,15 @@ public final class KeyDeckConfig {
             "com.android.connectivity.resources",
             "com.google.android.connectivity.resources",
             "com.android.keychain",
+            "com.android.stk",
+            "com.android.stk2",
+            "com.google.android.documentsui",
+            "com.android.documentsui",
             "com.google.android.packageinstaller",
             "com.android.packageinstaller",
             "com.osp.app.signin",
+            "com.android.camera2",
+            "com.google.android.GoogleCamera",
             "com.sec.android.app.camera",
             "com.sec.android.easyMover",
             "com.samsung.android.app.galaxyraw",

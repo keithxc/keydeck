@@ -156,7 +156,7 @@ final class KeyDeckRenderer {
                 canvas.drawRoundRect(r.left + 4f, r.top + 8f, r.right - 4f, r.bottom - 8f, rad, rad, keyPaint);
             }
             labelPaint.setTypeface(sansMedium);
-            labelPaint.setTextSize(30f);
+            labelPaint.setTextSize(Math.min(30f, r.height() * 0.36f));
             labelPaint.setColor(active ? GB_TEAL_PILL : GB_TOOLBAR_TEXT);
             drawCenteredText(canvas, labelPaint, box.def.label, r.centerX(), r.centerY());
             return;
@@ -192,26 +192,28 @@ final class KeyDeckRenderer {
         keyPaint.setColor(fill);
         canvas.drawRoundRect(r, radius, radius, keyPaint);
 
-        // Key legend typography (clean airy Google Sans / Roboto Regular)
+        // Key legend typography (responsive to key box height/width, exact S24U sizes at QHD+)
+        float kh = r.height();
+        float kw = r.width();
         String display = displayLabel(box.def, st);
         if (kind == KeyModel.Kind.SPACE) {
             display = KeyDeckConfig.isPhysicalKeyboardMode(ctx)
                 ? "KeyDeck HID · Swipe to Scroll"
                 : (st.mode == KeyDeckView.Mode.TYPING ? "KeyDeck" : "KeyDeck · Swipe to Scroll");
             labelPaint.setTypeface(sansRegular);
-            labelPaint.setTextSize(28f);
+            labelPaint.setTextSize(Math.min(28f, Math.min(kh * 0.28f, kw * 0.068f)));
             labelPaint.setColor(GB_TEXT_SUB);
         } else if (kind == KeyModel.Kind.ENTER) {
             labelPaint.setTypeface(sansBold);
-            labelPaint.setTextSize(46f);
+            labelPaint.setTextSize(Math.min(46f, kh * 0.42f));
             labelPaint.setColor(textColor);
         } else if (kind == KeyModel.Kind.SYM) {
             labelPaint.setTypeface(sansMedium);
-            labelPaint.setTextSize(34f);
+            labelPaint.setTextSize(Math.min(34f, kh * 0.34f));
             labelPaint.setColor(textColor);
         } else {
             labelPaint.setTypeface(sansRegular);
-            labelPaint.setTextSize(display.length() > 1 ? 36f : 56f);
+            labelPaint.setTextSize(display.length() > 1 ? Math.min(36f, kh * 0.36f) : Math.min(56f, kh * 0.48f));
             labelPaint.setColor(textColor);
         }
         drawCenteredText(canvas, labelPaint, display, r.centerX(), r.centerY());
@@ -219,7 +221,8 @@ final class KeyDeckRenderer {
         // Subtle corner hint (numbers/symbols in apps, shortcut badge on Home or when enabled in apps)
         if (kind == KeyModel.Kind.CHAR && !box.def.subLabel.isEmpty()) {
             subPaint.setTypeface(sansRegular);
-            subPaint.setTextSize(22f);
+            float subSz = Math.min(22f, kh * 0.21f);
+            subPaint.setTextSize(subSz);
             boolean showShortcuts = st.mode == KeyDeckView.Mode.RESTING && shortcutsEnabled
                 && !st.symMode && box.def.label.length() == 1
                 && (HomeBridge.isHomeActive() || KeyDeckConfig.isShortcutsInAppsEnabled(ctx));
@@ -227,10 +230,10 @@ final class KeyDeckRenderer {
                 KeyDeckConfig.ShortcutEntry sc = KeyDeckConfig.getShortcut(box.def.label.charAt(0));
                 subPaint.setColor(0x9980CBC4);
                 String tag = sc.label.length() > 3 ? sc.label.substring(0, 3) : sc.label;
-                canvas.drawText(tag, r.right - 10f, r.top + 25f, subPaint);
+                canvas.drawText(tag, r.right - 8f, r.top + subSz + 3f, subPaint);
             } else {
                 subPaint.setColor(GB_TEXT_SUB);
-                canvas.drawText(box.def.subLabel, r.right - 12f, r.top + 26f, subPaint);
+                canvas.drawText(box.def.subLabel, r.right - 9f, r.top + subSz + 4f, subPaint);
             }
         }
     }
