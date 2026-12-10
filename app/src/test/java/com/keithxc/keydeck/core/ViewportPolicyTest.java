@@ -150,6 +150,25 @@ public class ViewportPolicyTest {
         assertEquals(TaskAction.RESTORE_FULLSCREEN, taskAction(true, TaskKind.APP, false, true, false));
     }
 
+    @Test public void uhidDetachesAndSoftImeEnablesForFullscreenAllowlistLandscapeAndDisable() {
+        // Active portrait mode=6 app or Recents switch -> keep UHID attached, suppress soft IME
+        assertTrue(shouldAttachUhid(true, true, false, false, false));
+        assertFalse(showSoftImeWithHardKeyboard(true, true, false, false, false));
+        // Allowlisted fullscreen app (Settings, DocumentsUI, MainActivity) -> detach UHID for native Gboard
+        assertFalse(shouldAttachUhid(true, true, true, false, false));
+        assertTrue(showSoftImeWithHardKeyboard(true, true, true, false, false));
+        // Manual FULL override -> detach UHID so user can still type via native Gboard
+        assertFalse(shouldAttachUhid(true, true, false, true, false));
+        assertTrue(showSoftImeWithHardKeyboard(true, true, false, true, false));
+        // Landscape -> detach UHID for landscape Gboard
+        assertFalse(shouldAttachUhid(true, true, false, false, true));
+        assertTrue(showSoftImeWithHardKeyboard(true, true, false, false, true));
+        // Disabled or software-IME mode -> UHID detached, native IME enabled
+        assertFalse(shouldAttachUhid(false, true, false, false, false));
+        assertFalse(shouldAttachUhid(true, false, false, false, false));
+        assertTrue(showSoftImeWithHardKeyboard(false, true, false, false, false));
+    }
+
     @Test public void toggleRejectsHomeRecentsLandscapeAllowlistOtherDisplayAndDisabled() {
         assertFalse(toggle(true, 0, TaskKind.HOME, false, false, 4, -1).allowed);
         assertFalse(toggle(true, 0, TaskKind.RECENTS, false, false, 4, -1).allowed);

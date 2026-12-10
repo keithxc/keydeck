@@ -2,6 +2,7 @@ package com.keithxc.keydeck.daemon;
 
 import android.os.Looper;
 import com.keithxc.keydeck.core.KeyDeckConfig;
+import com.keithxc.keydeck.core.ViewportPolicy;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.InputStreamReader;
@@ -27,6 +28,12 @@ public final class KeyDeckDaemon {
     private final InputInjector injector;
     private final UhidKeyboard uhidKeyboard = new UhidKeyboard();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    private final java.util.concurrent.ExecutorService imeSettingsExecutor =
+        Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "KeyDeckImeToggle");
+            t.setDaemon(true);
+            return t;
+        });
     private final CopyOnWriteArrayList<BufferedWriter> watchers = new CopyOnWriteArrayList<>();
     private final AtomicBoolean running = new AtomicBoolean(true);
 
@@ -35,6 +42,8 @@ public final class KeyDeckDaemon {
     private volatile String originalImeId = "";
     private volatile String originalHomePkg = "";
     private volatile boolean physicalMode = true;
+    private volatile int desiredShowSoftIme = -1;
+    private volatile int appliedShowSoftIme = -1;
 
     private KeyDeckDaemon() throws Exception {
         this.viewport = new ViewportController();
@@ -65,13 +74,14 @@ public final class KeyDeckDaemon {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             running.set(false);
             uhidKeyboard.close();
+            restoreShowSoftImeSync();
             viewport.unregisterTaskListener();
             viewport.restoreAllTasks();
             closeServer();
         }));
 
         viewport.setSplitY(initialSplitY);
-        viewport.setStateListener(this::broadcastState);
+        viewport.setStateListener(this::onViewportStateChanged);
         viewport.registerTaskListener(this::scheduleReconcile);
         ensureResizableSettings();
         if (startEnabled) {
@@ -112,21 +122,58 @@ public final class KeyDeckDaemon {
         }
 
         uhidKeyboard.close();
+        restoreShowSoftImeSync();
         viewport.unregisterTaskListener();
         viewport.restoreAllTasks();
         scheduler.shutdownNow();
+        imeSettingsExecutor.shutdownNow();
     }
 
     private void syncUhidState(boolean shouldBeActive) {
-        if (shouldBeActive && physicalMode) {
-            if (uhidKeyboard.open()) {
-                try {
-                    runShell("settings", "put", "secure", "show_ime_with_hard_keyboard", "0");
-                } catch (Throwable ignored) {
-                }
-            }
+        appliedShowSoftIme = -1;
+        syncPhysicalImeHandoff(shouldBeActive);
+    }
+
+    private void onViewportStateChanged() {
+        syncPhysicalImeHandoff(viewport.isEnabled());
+        broadcastState();
+    }
+
+    private void syncPhysicalImeHandoff(boolean enabledNow) {
+        boolean attachUhid = ViewportPolicy.shouldAttachUhid(
+            enabledNow,
+            physicalMode,
+            viewport.isAllowlistedForeground(),
+            viewport.isFullscreenOverride(),
+            viewport.isLandscape()
+        );
+        if (attachUhid) {
+            uhidKeyboard.open();
         } else {
             uhidKeyboard.close();
+        }
+        boolean showSoftIme = !attachUhid || !uhidKeyboard.isOpen();
+        int target = showSoftIme ? 1 : 0;
+        desiredShowSoftIme = target;
+        if (target == appliedShowSoftIme) return;
+        imeSettingsExecutor.execute(() -> {
+            int latest = desiredShowSoftIme;
+            if (latest < 0 || latest == appliedShowSoftIme) return;
+            try {
+                runShell("settings", "put", "secure", "show_ime_with_hard_keyboard", String.valueOf(latest));
+                appliedShowSoftIme = latest;
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private void restoreShowSoftImeSync() {
+        desiredShowSoftIme = 1;
+        if (appliedShowSoftIme == 1) return;
+        try {
+            runShell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1");
+            appliedShowSoftIme = 1;
+        } catch (Throwable ignored) {
         }
     }
 
@@ -220,6 +267,7 @@ public final class KeyDeckDaemon {
                         + " full=" + (viewport.isFullscreenOverride() ? 1 : 0)
                         + " allow=" + (viewport.isAllowlistedForeground() ? 1 : 0)
                         + " hideDeck=" + (viewport.shouldHideDeck() ? 1 : 0)
+                        + " softIme=" + (desiredShowSoftIme >= 0 ? desiredShowSoftIme : 0)
                         + " land=" + (viewport.isLandscape() ? 1 : 0)
                         + " taskId=" + viewport.getLastTopTaskId()
                         + " pkg=" + viewport.getLastTopPackage();
@@ -326,6 +374,7 @@ public final class KeyDeckDaemon {
                 case "SHUTDOWN": {
                     running.set(false);
                     uhidKeyboard.close();
+                    restoreShowSoftImeSync();
                     viewport.unregisterTaskListener();
                     viewport.restoreAllTasks();
                     closeServer();

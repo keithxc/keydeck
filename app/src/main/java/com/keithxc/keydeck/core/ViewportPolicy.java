@@ -63,6 +63,23 @@ public final class ViewportPolicy {
         return enabled && (recents || landscape || fullscreen || allowlisted);
     }
 
+    /**
+     * Keep the virtual /dev/uhid physical keyboard attached while KeyDeck's deck is actively serving
+     * apps (including brief Recents switches to avoid hardware-keyboard churn), and detach it
+     * whenever the user enters an allowlisted fullscreen app (e.g. Settings / DocumentsUI),
+     * manual FULL mode, landscape, or disables KeyDeck/physical mode so native Gboard pops up.
+     */
+    public static boolean shouldAttachUhid(boolean enabled, boolean physicalMode,
+            boolean allowlisted, boolean fullscreen, boolean landscape) {
+        if (!enabled || !physicalMode) return false;
+        return !allowlisted && !fullscreen && !landscape;
+    }
+
+    public static boolean showSoftImeWithHardKeyboard(boolean enabled, boolean physicalMode,
+            boolean allowlisted, boolean fullscreen, boolean landscape) {
+        return !shouldAttachUhid(enabled, physicalMode, allowlisted, fullscreen, landscape);
+    }
+
     public static OverlayMode overlayMode(boolean enabled, boolean permission, boolean landscape,
             TaskKind kind, boolean fullscreen, boolean allowlisted,
             boolean hardHiddenPackage) {
