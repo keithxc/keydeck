@@ -29,6 +29,17 @@ public class ViewportPolicyTest {
         assertEquals(OverlayMode.DECK, overlayMode(true, true, false, home, false, false, true));
     }
 
+    @Test public void allowlistedThirdPartyHomeLauncherHidesDeckWithoutResizingHomeTask() {
+        TaskKind niagara = classify("bitpit.launcher", "bitpit.launcher.ui.HomeActivity", "mActivityType=home");
+        assertEquals(TaskKind.HOME, niagara);
+        assertTrue(isAllowlistedForeground(niagara, "bitpit.launcher", true));
+        assertFalse(isAllowlistedForeground(TaskKind.HOME, "com.keithxc.keydeck", true));
+        assertEquals(TaskAction.NONE, taskAction(true, niagara, false, false, true));
+        assertTrue(hideDeck(true, false, false, false, true));
+        assertEquals(OverlayMode.HIDDEN, overlayMode(true, true, false, niagara, false, true,
+            KeyDeckConfig.isHardHiddenPackage("bitpit.launcher")));
+    }
+
     @Test public void keyDeckHomeAndDashboardUseTheirActualActivityNames() {
         assertEquals(TaskKind.HOME, classify("com.keithxc.keydeck",
             "com.keithxc.keydeck.home.KeyDeckHomeActivity", "mActivityType=standard"));

@@ -52,6 +52,12 @@ public final class ViewportPolicy {
         return kind != TaskKind.APP || allowlisted || overrideTaskId != focusedTaskId ? -1 : overrideTaskId;
     }
 
+    public static boolean isAllowlistedForeground(TaskKind kind, String pkg, boolean inAllowlist) {
+        if (!inAllowlist || kind == TaskKind.RECENTS) return false;
+        if (kind == TaskKind.HOME && "com.keithxc.keydeck".equals(pkg)) return false;
+        return true;
+    }
+
     public static boolean hideDeck(boolean enabled, boolean recents, boolean landscape,
             boolean fullscreen, boolean allowlisted) {
         return enabled && (recents || landscape || fullscreen || allowlisted);

@@ -277,16 +277,16 @@ final class ViewportController {
             ViewportPolicy.TaskKind kind = classifyTask(focused);
             boolean recents = kind == ViewportPolicy.TaskKind.RECENTS;
             boolean home = kind == ViewportPolicy.TaskKind.HOME;
-            boolean allowlisted = !home && !recents && allowlist.contains(pkg);
+            boolean allowlisted = ViewportPolicy.isAllowlistedForeground(kind, pkg, allowlist.contains(pkg));
             fullscreenOverrideTaskId = ViewportPolicy.retainOverride(fullscreenOverrideTaskId,
                 taskId, kind, allowlisted);
             ViewportPolicy.TaskAction action = ViewportPolicy.taskAction(enabled,
                 kind, landscape, fullscreenOverrideTaskId == taskId, allowlisted);
 
             if (action == ViewportPolicy.TaskAction.NONE) {
-                lastTopIsHome = home;
+                lastTopIsHome = home && !allowlisted;
                 lastTopIsRecents = recents;
-                lastTopIsAllowlisted = false;
+                lastTopIsAllowlisted = allowlisted;
                 if (taskChanged || (++reconcileTick % 8 == 0)) {
                     pruneAndOccludeBackgroundTasks(taskId, false);
                 }
